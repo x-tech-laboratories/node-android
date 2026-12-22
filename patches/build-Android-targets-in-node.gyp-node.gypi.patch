@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gregor MacLennan <gmaclennan@awana.digital>
+Date: Tue, 28 Jul 2026 19:20:25 +0000
+Subject: [PATCH] build: Android targets in node.gyp / node.gypi
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The shape of the shipped artifact: Android builds libnode as a shared
+library and the NODE_MOBILE define marks it. cctest and the openssl CLI
+are not built for Android (both serve upstream's tests only).
+
+node-android: taken from nodejs-mobile's recipe; the iOS framework
+linking, the iOS conditions and the WebAssembly polyfill source were
+removed.
+
+Co-authored-by: Jaime Bernardo <jaime@janeasystems.com>
+Co-authored-by: Andre Staltz <andre@staltz.com>
+Co-authored-by: Julia Samól <j.samol@papers.ch>
+---
+ node.gyp  |  4 ++--
+ node.gypi | 16 +++++++++++++---
+ 2 files changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/node.gyp b/node.gyp
+index 62c748b130..ee28151164 100644
+--- a/node.gyp
++++ b/node.gyp
+@@ -1422,8 +1422,8 @@
+         ['OS=="solaris"', {
+           'ldflags': [ '-I<(SHARED_INTERMEDIATE_DIR)' ]
+         }],
+-        # Skip cctest while building shared lib node for Windows
+-        [ 'OS=="win" and node_shared=="true"', {
++        # Skip cctest while building shared lib node for Windows and Android
++        [ 'OS in ("win", "android") and node_shared=="true"', {
+           'type': 'none',
+         }],
+         [ 'node_shared=="true"', {
+diff --git a/node.gypi b/node.gypi
+index 6587270c9e..01646b5fd0 100644
+--- a/node.gypi
++++ b/node.gypi
+@@ -390,11 +390,16 @@
+           'defines': [ 'OPENSSL_API_COMPAT=0x10100000L', ],
+           'dependencies': [
+             './deps/openssl/openssl.gyp:openssl',
+-
+-            # For tests
+-            './deps/openssl/openssl.gyp:openssl-cli',
+           ],
+           'conditions': [
++            [ 'OS!="android"', {
++              'dependencies': [
++                # node-android: the openssl CLI is only used by tests and
++                # does not build for Android.
++                # For tests
++                './deps/openssl/openssl.gyp:openssl-cli',
++              ],
++            }],
+             # -force_load or --whole-archive are not applicable for
+             # the static library
+             [ 'force_load=="true"', {
+@@ -461,5 +466,10 @@
+     }, {
+       'defines': [ 'HAVE_QUIC=0' ]
+     }],
++    [ 'OS=="android"', {
++      'defines': [
++        'NODE_MOBILE',
++      ],
++    }],
+   ],
+ }
