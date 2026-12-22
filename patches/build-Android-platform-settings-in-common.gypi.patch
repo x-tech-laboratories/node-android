@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gregor MacLennan <gmaclennan@awana.digital>
+Date: Tue, 28 Jul 2026 19:20:25 +0000
+Subject: [PATCH] build: Android platform settings in common.gypi
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Android link settings: a GNU build-id on libnode.so for crash
+symbolication, and section garbage collection (-ffunction-sections,
+-fdata-sections, --gc-sections) so unreferenced code is dropped. The
+-m32/-m64 host-tool logic mirrors v8.gyp's PR-57748 form so a 64-bit
+host building a 32-bit target gets consistent flags.
+
+node-android: taken from nodejs-mobile's recipe; the iOS xcode settings
+were removed.
+
+Co-authored-by: Jaime Bernardo <jaime@janeasystems.com>
+Co-authored-by: Andre Staltz <andre@staltz.com>
+Co-authored-by: Julia Samól <j.samol@papers.ch>
+Co-authored-by: João Matos <joao@tritao.eu>
+---
+ common.gypi | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/common.gypi b/common.gypi
+index b416129334..15eb41b291 100644
+--- a/common.gypi
++++ b/common.gypi
+@@ -226,6 +226,17 @@
+               }],
+             ],
+           }],
++          ['OS=="android"', {
++            # node-android: give libnode.so a GNU build-id, so a crash report
++            # from a stripped copy in an app can be matched to the unstripped
++            # library kept as a CI artifact. Also put each function and data
++            # item in its own section and let the linker drop the unused ones;
++            # exported symbols (the N-API and node:: API) are always kept.
++            # These flags reach the host tools as well, which is harmless on
++            # the Linux build host.
++            'cflags': [ '-ffunction-sections', '-fdata-sections' ],
++            'ldflags': [ '-Wl,--build-id=sha1', '-Wl,--gc-sections' ],
++          }],
+           ['OS=="solaris"', {
+             # pull in V8's postmortem metadata
+             'ldflags': [ '-Wl,-z,allextract' ]
+@@ -601,11 +612,13 @@
+           }],
+           ['_toolset=="host"', {
+             'conditions': [
+-              [ 'host_arch=="ia32"', {
++              # nodejs-mobile patch: https://github.com/nodejs/node/pull/57748
++              [ 'host_arch=="ia32" or (host_arch=="x64" and (target_arch=="ia32" or target_arch=="arm"))', {
+                 'cflags': [ '-m32' ],
+                 'ldflags': [ '-m32' ],
+               }],
+-              [ 'host_arch=="x64"', {
++              # nodejs-mobile patch: https://github.com/nodejs/node/pull/57748
++              [ 'host_arch=="x64" and (target_arch=="x64" or target_arch=="arm64")', {
+                 'cflags': [ '-m64' ],
+                 'ldflags': [ '-m64' ],
+               }],

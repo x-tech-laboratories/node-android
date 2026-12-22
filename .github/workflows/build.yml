@@ -1,0 +1,218 @@
+name: Build
+
+# Builds libnode.so for Android arm64-v8a from the recipe, then runs the smoke
+# test app on an Android emulator.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_NDK_VERSION: r27d
+  ANDROID_MIN_SDK: '24'
+  ARTIFACT: node-android-arm64-v8a
+
+jobs:
+  build:
+    name: Build libnode.so (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    outputs:
+      node-version: ${{ steps.info.outputs.node-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the recipe
+        id: info
+        run: |
+          base=$(grep -Ev '^\s*(#|$)' upstream-base.txt | head -n1 | tr -d '[:space:]')
+          tree=$(grep -Ev '^\s*(#|$)' expected-tree.txt | head -n1 | tr -d '[:space:]')
+          echo "node-version=$base" >> "$GITHUB_OUTPUT"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      # The tree hash names the exact source; with the NDK and the minimum
+      # SDK it names the exact build. A hit means nothing that feeds the
+      # library changed (only tests, docs or CI), so the build is skipped.
+      - name: Restore a library built from the same source
+        id: libnode
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: artifact
+          key: libnode-arm64-${{ steps.info.outputs.tree }}-ndk${{ env.ANDROID_NDK_VERSION }}-api${{ env.ANDROID_MIN_SDK }}
+
+      - name: Reconstruct the source tree and verify its hash
+        if: steps.libnode.outputs.cache-hit != 'true'
+        run: scripts/prepare.sh out
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.libnode.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        if: steps.libnode.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install setuptools==75.8.0
+          sudo apt-get update
+          sudo apt-get install -y ccache
+
+      - name: Set up the Android NDK
+        if: steps.libnode.outputs.cache-hit != 'true'
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          add-to-path: false
+
+      # The compiler cache is one archive per run, restored from the newest
+      # earlier run, so a rebuild after a small patch change only compiles
+      # what changed.
+      - name: Restore the compiler cache
+        if: steps.libnode.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-arm64-ndk${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+          restore-keys: ccache-arm64-ndk${{ env.ANDROID_NDK_VERSION }}-
+
+      - name: Build
+        if: steps.libnode.outputs.cache-hit != 'true'
+        # Below the job limit, so the compiler cache is still saved when a
+        # cold build runs out of time and the next run can pick up from it.
+        timeout-minutes: 330
+        working-directory: out
+        env:
+          NODE_ANDROID_CCACHE: '1'
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 5G
+          CCACHE_SLOPPINESS: time_macros
+        run: |
+          ccache --zero-stats
+          start=$(date +%s)
+          ./tools/android_build.sh "${{ steps.ndk.outputs.ndk-path }}" "$ANDROID_MIN_SDK"
+          echo "Build took $(( ($(date +%s) - start) / 60 )) minutes"
+          ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always() && steps.libnode.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-arm64-ndk${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+
+      - name: Collect the artifact
+        if: steps.libnode.outputs.cache-hit != 'true'
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          mv out/out_android artifact
+          strip="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          "$strip" --strip-unneeded -o "$RUNNER_TEMP/libnode-stripped.so" artifact/lib/arm64-v8a/libnode.so
+          {
+            echo "node-android build"
+            echo "node version:   ${{ steps.info.outputs.node-version }}"
+            echo "source tree:    ${{ steps.info.outputs.tree }}"
+            echo "recipe commit:  $GITHUB_SHA"
+            echo "abi:            arm64-v8a (16 KB page aligned)"
+            echo "android ndk:    $ANDROID_NDK_VERSION"
+            echo "min sdk:        $ANDROID_MIN_SDK"
+            echo "libnode.so:     $(stat -c %s artifact/lib/arm64-v8a/libnode.so) bytes as built, $(stat -c %s "$RUNNER_TEMP/libnode-stripped.so") bytes stripped"
+          } > artifact/BUILD-INFO.txt
+          cat artifact/BUILD-INFO.txt
+
+      - name: Save the built library for later runs
+        if: steps.libnode.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: artifact
+          key: libnode-arm64-${{ steps.info.outputs.tree }}-ndk${{ env.ANDROID_NDK_VERSION }}-api${{ env.ANDROID_MIN_SDK }}
+
+      - name: Check the library
+        run: |
+          lib=artifact/lib/arm64-v8a/libnode.so
+          file "$lib"
+          readelf -h "$lib" | grep -q 'AArch64' || { echo "::error::not an arm64 library"; exit 1; }
+          # Every LOAD segment must be aligned to at least 16 KB.
+          for align in $(readelf -lW "$lib" | awk '$1 == "LOAD" { print $NF }'); do
+            [ $((align)) -ge 16384 ] || { echo "::error::LOAD segment aligned to $align, not 16 KB"; exit 1; }
+          done
+          nm -D --defined-only "$lib" > exports.txt
+          for sym in napi_module_register napi_create_function napi_get_cb_info napi_create_string_utf8; do
+            grep -qE " ${sym}\$" exports.txt || { echo "::error::$sym is not exported"; exit 1; }
+          done
+          grep -qE ' _ZN4node5StartEiPPc$' exports.txt || { echo "::error::node::Start is not exported"; exit 1; }
+          test -f artifact/LICENSE && test -f artifact/include/node/node_api.h
+          cat artifact/BUILD-INFO.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: artifact
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke test on an Android emulator
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: artifact
+
+      - name: Set up the Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          add-to-path: false
+
+      - name: Build the smoke app's native libraries
+        run: test/android-smoke/build-native.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/artifact"
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build the smoke app
+        run: gradle -p test/android-smoke --no-daemon assembleDebug assembleDebugAndroidTest
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # GitHub's runners are x86_64 and cannot run an arm64 emulator at a
+      # usable speed. The API 30 Google APIs x86_64 image ships Google's ARM
+      # translation layer, so the arm64-only app installs and runs translated.
+      # This proves the library loads and works in an app; it does not prove
+      # 16 KB pages or native arm64 speed, which need a real phone.
+      - name: Run the smoke test
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: test/android-smoke/run-on-device.sh "${{ needs.build.outputs.node-version }}"

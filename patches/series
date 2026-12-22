@@ -1,0 +1,11 @@
+build-Android-toolchain-wrapper-android_configure.py.patch
+build-Android-platform-settings-in-common.gypi.patch
+build-Android-targets-in-node.gyp-node.gypi.patch
+build-v8-Android-host-target-settings-in-v8.gyp.patch
+src-POSIX-credentials-on-Android-API-21-and-later.patch
+src-guard-POSIX-credential-APIs-on-Android.patch
+src-skip-unclonable-env-vars-on-Android.patch
+src-expose-the-mobile-version-key-in-metadata.patch
+deps-uv-Android-libuv-patches.patch
+deps-v8-disable-trap-handler-cross-build-tweaks.patch
+deps-Android-gyp-tweaks-zlib-openssl.patch

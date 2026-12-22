@@ -1,0 +1,3 @@
+# The official Node.js release tag the patches apply to.
+# https://github.com/nodejs/node/releases/tag/v24.22.1
+v24.22.1
