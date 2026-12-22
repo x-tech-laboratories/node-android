@@ -1,0 +1,84 @@
+name: Verify recipe
+
+# Cheap checks on every pull request and push: the recipe's bookkeeping is
+# consistent, the patches apply cleanly to a fresh clone of the pinned Node.js
+# tag, the result hashes to expected-tree.txt, and the patched tree configures
+# for Android arm64. No compiling.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_NDK_VERSION: r27d
+  ANDROID_MIN_SDK: '24'
+
+jobs:
+  patches:
+    name: Patches apply, tree hash matches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check recipe bookkeeping
+        run: python3 scripts/check-recipe.py
+
+      - name: Check shell scripts
+        run: shellcheck scripts/*.sh mobile-src/tools/*.sh test/android-smoke/*.sh
+
+      - name: Reconstruct the source tree and verify its hash
+        run: scripts/prepare.sh "$RUNNER_TEMP/node"
+
+  configure:
+    name: Patched tree configures for Android arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # gyp needs setuptools now that distutils is gone from the standard library.
+      - name: Install Python build dependency
+        run: python -m pip install setuptools==75.8.0
+
+      - name: Set up the Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          add-to-path: false
+
+      - name: Reconstruct the source tree
+        run: scripts/prepare.sh out
+
+      - name: Configure (no build)
+        working-directory: out
+        run: ./android-configure "${{ steps.ndk.outputs.ndk-path }}" "$ANDROID_MIN_SDK" arm64
+
+      - name: Show the configured features
+        working-directory: out
+        run: |
+          python3 - <<'PY'
+          import ast
+          text = open('config.gypi').read()
+          cfg = ast.literal_eval(text[text.index('{'):])
+          v = cfg['variables']
+          for k in ('OS', 'target_arch', 'node_shared', 'node_use_sqlite',
+                    'icu_small', 'v8_enable_i18n_support', 'node_use_openssl'):
+              print(f'{k} = {v.get(k)}')
+          assert v['OS'] == 'android' and v['target_arch'] == 'arm64'
+          assert v['node_shared'] in (True, 'true'), 'not a shared library build'
+          assert v.get('node_use_sqlite') in (True, 'true'), 'node:sqlite is off'
+          PY
