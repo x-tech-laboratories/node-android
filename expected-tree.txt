@@ -3,4 +3,4 @@
 # prepare.sh fails when the tree it reconstructs hashes to anything else.
 # Change it only together with a change to the recipe, using the hash
 # scripts/regenerate-patches.py (or a failing prepare.sh) prints.
-d8cea326e9aa8645fcef5b326b05008c77923095
+9c23f7211a5defb372ec669c22b180e8a89a06ee

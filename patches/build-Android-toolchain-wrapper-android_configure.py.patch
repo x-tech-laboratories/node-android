@@ -104,7 +104,7 @@ index 5cea0393f4..8110540bf0 100644
 -    os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --cross-compiling")
 +    # node-android: one build with the full feature set (node:sqlite,
 +    # inspector, full ICU), as a shared library for the app to load.
-+    rc = os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --with-intl=full-icu --cross-compiling --shared")
++    rc = os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --with-intl=small-icu --cross-compiling --shared")
 +    if rc != 0:
 +        print("\033[91mError: \033[0m" + "configure failed")
 +        sys.exit(1)
