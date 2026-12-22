@@ -1,0 +1,42 @@
+# AGENTS.md
+
+Rules for working in this repository. Read [README.md](README.md) for what it
+is and [docs/PATCHES.md](docs/PATCHES.md) for the patches.
+
+## The recipe
+
+- This repository holds a recipe, not a copy of Node.js. Never commit a
+  materialized source tree (`out/`).
+- Change upstream files only through the loop: `scripts/prepare.sh out`, edit
+  and commit in `out/`, `scripts/regenerate-patches.py out`. Do not edit the
+  diff part of a `.patch` by hand; the header (subject, message,
+  `Co-authored-by:`) may be edited in place, then regenerate.
+- Commit the tree hash the tooling prints into `expected-tree.txt` together
+  with the change that produced it.
+- New files with no upstream counterpart go in `mobile-src/`; docs never go
+  there (they would change the tree hash).
+- Record the origin and licence of anything taken from elsewhere in
+  docs/PATCHES.md, and credit it in NOTICE. Take only MIT or compatible code.
+- `process.version` stays exactly the upstream version. Raise
+  `NODE_ANDROID_REVISION` in `mobile-src/src/node_mobile_version.h` when the
+  library changes without a new upstream tag; reset it to 1 on a new tag.
+- An upstream upgrade is its own pull request: change `upstream-base.txt`,
+  rerun `prepare.sh`, resolve conflicts in `out/`, regenerate. A clean apply
+  is not proof; the build and the smoke test are.
+
+## Building and testing
+
+- Node.js is built in CI only. Do not start a Node.js build on a developer
+  machine unless its owner asks; it takes hours and a lot of memory.
+  `prepare.sh` (clone and patch, no build) is fine to run locally.
+- Check shell scripts with `shellcheck` and workflows with `actionlint`.
+- Pin every GitHub Action to a commit SHA with the version in a comment, and
+  pin the NDK version.
+
+## Commits and pull requests
+
+- Conventional Commits (`feat:`, `fix:`, `ci:`, `docs:`, `build:`). Releases
+  are made from the commit history; there is no changelog file.
+- Plain English. No local paths, user names, machine names or private network
+  names in files, commits or pull requests.
+- Work on a branch and open a pull request against `main`.

@@ -1,0 +1,30 @@
+node-android
+Copyright (c) 2026 X-Tech Laboratories. MIT licence, see LICENSE.
+
+node-android builds Node.js from the official sources with a set of patches.
+
+Node.js
+  https://github.com/nodejs/node
+  Copyright Node.js contributors. MIT licence.
+  Node.js bundles third-party code (V8, libuv, OpenSSL, ICU, SQLite, zlib
+  and others) under their own licences, all listed in Node.js's LICENSE
+  file. That file is shipped with every node-android build, next to
+  libnode.so.
+
+The patches in patches/ and the scripts in scripts/ come from the
+nodejs-mobile project, under the same MIT terms as Node.js:
+
+  janeasystems/nodejs-mobile
+    Copyright Janea Systems. https://github.com/janeasystems/nodejs-mobile
+  nodejs-mobile/nodejs-mobile
+    Copyright nodejs-mobile contributors.
+    https://github.com/nodejs-mobile/nodejs-mobile
+  digidem/nodejs-mobile, recipe branch
+    Copyright Awana Digital and nodejs-mobile contributors.
+    https://github.com/digidem/nodejs-mobile
+  fogtape/nodejs-mobile, recipe branch (the copy node-android started from)
+    https://github.com/fogtape/nodejs-mobile
+
+Authors credited in the patches include Gregor MacLennan, Jaime Bernardo,
+Andre Staltz, Julia Samól, Vincent Breitmoser, João Matos and DiamondYuan.
+docs/PATCHES.md lists the origin of each patch.
