@@ -1,0 +1,246 @@
+name: Shared runtime
+
+# Tests whether apps can load libnode.so from one separate runtime package
+# instead of each carrying it. Takes the library built by the Build workflow
+# (from the cache, or from the newest successful Build run's artifact); it
+# never builds Node.js. Results: docs/shared-runtime.md.
+on:
+  pull_request:
+    paths:
+      - test/shared-runtime/**
+      - test/android-smoke/**
+      - .github/workflows/shared-runtime.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # To download the library artifact of an earlier Build run.
+  actions: read
+
+env:
+  ANDROID_NDK_VERSION: r27d
+  ANDROID_MIN_SDK: '24'
+  ARTIFACT: node-android-arm64-v8a
+  # Test-only signing keys are made fresh in every run; this protects nothing.
+  KS_PASS: shared-runtime-test
+
+jobs:
+  build:
+    name: Build the runtime and test APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      node-version: ${{ steps.info.outputs.node-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the recipe
+        id: info
+        run: |
+          base=$(grep -Ev '^\s*(#|$)' upstream-base.txt | head -n1 | tr -d '[:space:]')
+          tree=$(grep -Ev '^\s*(#|$)' expected-tree.txt | head -n1 | tr -d '[:space:]')
+          echo "node-version=$base" >> "$GITHUB_OUTPUT"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the library built from the same source
+        id: libnode
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: artifact
+          key: libnode-arm64-${{ steps.info.outputs.tree }}-ndk${{ env.ANDROID_NDK_VERSION }}-api${{ env.ANDROID_MIN_SDK }}
+
+      # A cache saved by a pull request's run is visible only to that pull
+      # request, so fall back to the artifact of a successful Build run.
+      - name: Or download it from a Build run
+        if: steps.libnode.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.info.outputs.tree }}
+        run: |
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" -w build.yml -s success -L 30 \
+                        --json databaseId -q '.[].databaseId'); do
+            rm -rf artifact
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n "$ARTIFACT" -D artifact \
+               && grep -Eq "source tree: +$TREE" artifact/BUILD-INFO.txt; then
+              echo "library from Build run $id"
+              exit 0
+            fi
+          done
+          echo "::error::no successful Build run has a library for source tree $TREE"
+          exit 1
+
+      - name: Set up the Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          add-to-path: false
+
+      - name: Prepare the libraries for the runtime package
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cat artifact/BUILD-INFO.txt
+          tc="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p libs
+          "$tc/bin/llvm-strip" --strip-unneeded -o libs/libnode.so artifact/lib/arm64-v8a/libnode.so
+          cp "$tc/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" libs/
+          h=artifact/include/node/node_version.h
+          {
+            echo "NODE_MAJOR=$(sed -n 's/^#define NODE_MAJOR_VERSION \([0-9]*\).*/\1/p' "$h")"
+            echo "NAPI_VERSION=$(sed -n 's/^#define NODE_API_SUPPORTED_VERSION_MAX \([0-9]*\).*/\1/p' "$h")"
+            echo "LIB_DIR=$PWD/libs"
+            echo "NODE_LICENSE=$PWD/artifact/LICENSE"
+            echo "NODE_VERSION=${{ steps.info.outputs.node-version }}"
+          } >> "$GITHUB_ENV"
+          ls -l libs
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Find the Android build tools
+        run: |
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n1)
+          jar=$(find "$ANDROID_HOME/platforms" -mindepth 1 -maxdepth 1 -regex '.*/android-[0-9]+' | sort -V | tail -n1)/android.jar
+          echo "build tools $bt, platform $jar"
+          echo "BUILD_TOOLS=$bt" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
+
+      - name: Make test signing keys
+        run: |
+          mkdir -p keys
+          for k in runtime impostor; do
+            keytool -genkeypair -keystore "keys/$k.p12" -storetype PKCS12 \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" -alias "$k" \
+              -keyalg RSA -keysize 2048 -validity 3650 -noprompt \
+              -dname "CN=node-android shared runtime test ($k)"
+          done
+
+      - name: Build the runtime APKs
+        env:
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          b=test/shared-runtime/build-runtime.sh
+          mkdir -p dist
+          $b dist/runtime-extracted-10.apk extracted 10 keys/runtime.p12
+          $b dist/runtime-extracted-11.apk extracted 11 keys/runtime.p12
+          $b dist/runtime-inapk-10.apk inapk 10 keys/runtime.p12
+          $b dist/runtime-inapk-11.apk inapk 11 keys/runtime.p12
+          $b dist/runtime-staticlib-10.apk staticlib 10 keys/runtime.p12
+          $b dist/runtime-staticlib-11.apk staticlib 11 keys/runtime.p12
+          # Placeholder x86_64 libraries, never loaded: only so an x86_64
+          # emulator with Android 15+ accepts the multiArch static library.
+          mkdir -p x86stub
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" x86stub/
+          echo "placeholder, not a library" > x86stub/libnode.so
+          EXTRA_ABI_DIR=x86stub $b dist/runtime-staticlib-emu-10.apk staticlib 10 keys/runtime.p12
+          EXTRA_ABI_DIR=x86stub $b dist/runtime-staticlib-emu-11.apk staticlib 11 keys/runtime.p12
+          $b dist/runtime-dynlib.apk dynlib 10 keys/runtime.p12
+          # For the refusal checks; the app never loads these, so no libraries.
+          $b dist/runtime-old.apk nolib 5 keys/runtime.p12
+          NODE_MAJOR=25 $b dist/runtime-major25.apk nolib 12 keys/runtime.p12
+          $b dist/runtime-impostor.apk nolib 10 keys/impostor.p12
+          "$BUILD_TOOLS/apksigner" verify --print-certs dist/runtime-extracted-10.apk
+          # SHA-256 of the DER certificate, the form PackageManager compares.
+          cert=$(keytool -exportcert -keystore keys/runtime.p12 -storepass "$KS_PASS" -alias runtime \
+                 | sha256sum | cut -d' ' -f1)
+          echo "runtime signing certificate SHA-256: $cert"
+          echo "RUNTIME_CERT_SHA256=$cert" >> "$GITHUB_ENV"
+          "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml dist/runtime-staticlib-10.apk
+
+      - name: Build the test app's native libraries
+        run: test/shared-runtime/build-client-native.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/artifact"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build the test apps
+        run: |
+          gradle -p test/shared-runtime/client --no-daemon assembleDebug assembleAndroidTest \
+            -PruntimeCertSha256="$RUNTIME_CERT_SHA256"
+          out=test/shared-runtime/client/app/build/outputs/apk
+          for f in one two staticlib; do
+            cp "$out/$f/debug/app-$f-debug.apk" "dist/app-$f.apk"
+            cp "$out/androidTest/$f/debug/app-$f-debug-androidTest.apk" "dist/app-$f-test.apk"
+          done
+
+      - name: Check the apps carry no Node.js, and list sizes
+        run: |
+          for f in dist/app-*.apk; do
+            if unzip -l "$f" | grep -E 'libnode\.so|libc\+\+_shared\.so'; then
+              echo "::error::$f carries libnode.so or libc++_shared.so"
+              exit 1
+            fi
+          done
+          {
+            echo "### APK sizes"
+            echo
+            echo "| APK | bytes |"
+            echo "|---|---|"
+            for f in dist/*.apk; do echo "| $(basename "$f") | $(stat -c %s "$f") |"; done
+            echo
+            echo "libnode.so stripped: $(stat -c %s libs/libnode.so) bytes; libc++_shared.so: $(stat -c %s libs/libc++_shared.so) bytes"
+          } | tee dist/SIZES.md >> "$GITHUB_STEP_SUMMARY"
+          cat dist/SIZES.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shared-runtime-apks
+          path: dist
+          retention-days: 7
+          if-no-files-found: error
+
+  emulator:
+    name: Emulator API ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 30, 31, 32, 33, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shared-runtime-apks
+          path: dist
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # x86_64 Google APIs images; the arm64 apps run through Google's ARM
+      # translation where the image has it (API 30-32 and 34+; not 33, and
+      # none before 30). run-tests.sh records when not. API 29 stays in as
+      # the check that older images still cannot run arm64 code.
+      - name: Run the scenarios
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 8000M
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: test/shared-runtime/run-tests.sh dist results/api-${{ matrix.api }} "${{ needs.build.outputs.node-version }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shared-runtime-results-api-${{ matrix.api }}
+          path: results
+          if-no-files-found: warn
+

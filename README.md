@@ -32,6 +32,7 @@ making the Android source tree from an official Node.js release:
 | `scripts/regenerate-patches.py` | source tree back to recipe, after you edit files in the tree |
 | `scripts/check-recipe.py` | checks that `series`, `files.map` and the patches agree |
 | `test/android-smoke/` | a minimal Android app that loads the built library and checks it works |
+| `test/shared-runtime/` | a runtime package that holds only the library, and a test app that loads it from there ([results](docs/shared-runtime.md)) |
 
 The tree hash check means the source CI builds is byte for byte the source
 whose recipe was reviewed. If a patch applied with drift, a file lost its
@@ -100,6 +101,9 @@ node-android changed. In short:
 - [`build.yml`](.github/workflows/build.yml) builds the library, checks it is
   an arm64 ELF with 16 KB aligned segments that exports `node::Start` and the
   N-API functions, and then runs the smoke test app on an Android emulator.
+- [`shared-runtime.yml`](.github/workflows/shared-runtime.yml) tests apps
+  that load the library from one separate runtime package instead of
+  carrying it; see [docs/shared-runtime.md](docs/shared-runtime.md).
 
 The smoke test runs [`smoke.js`](test/android-smoke/app/src/main/assets/smoke.js)
 inside the app: it checks `process.version`, opens an in-memory
