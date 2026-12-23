@@ -56,6 +56,7 @@ making the Android source tree from an official Node.js release:
 | `scripts/regenerate-patches.py` | source tree back to recipe, after you edit files in the tree |
 | `scripts/check-recipe.py` | checks that `series`, `files.map` and the patches agree |
 | `test/android-smoke/` | a minimal Android app that loads the built library and checks it works |
+| `runtime/build-apk.sh` | builds the X-Tech Node runtime package (below) |
 | `test/shared-runtime/` | a runtime package that holds only the library, and a test app that loads it from there ([results](docs/shared-runtime.md)) |
 
 The tree hash check means the source CI builds is byte for byte the source
@@ -86,6 +87,125 @@ cd out && ./tools/android_build.sh "$ANDROID_NDK_HOME" 24
 ```
 
 `NODE_ANDROID_CCACHE=1` makes the build compile through `ccache`.
+
+## The X-Tech Node runtime package
+
+X-Tech apps do not each carry `libnode.so`. One package on the phone holds it,
+and every app loads Node.js from there, the way apps share Android System
+WebView ([why, and what was tested](docs/shared-runtime.md)).
+
+| | |
+|---|---|
+| Name in the app list | X-Tech Node runtime |
+| Package id | `com.xtechlaboratories.noderuntime` |
+| Holds | `lib/arm64-v8a/libnode.so` (stripped) and `lib/arm64-v8a/libc++_shared.so`, stored uncompressed and 16 KB aligned; `assets/LICENSE` (Node.js's licence) and `assets/BUILD-INFO.txt` |
+| Has | no code (`android:hasCode="false"`), no activity or launcher icon, no other components, no permissions |
+| Signed with | the X-Tech release key, the same as every X-Tech app |
+| Signer certificate SHA-256 | `744e1b3d45b346a1778f4af06291cb7489782e39e5907934354b211f3bfddbb7` |
+| Meta-data | `nodeandroid.NODE_VERSION` (e.g. `v24.22.1`), `nodeandroid.NODE_MAJOR` (`24`), `nodeandroid.NAPI_VERSION` (`10`) |
+
+### Releases
+
+[`build.yml`](.github/workflows/build.yml) builds the package on every run
+with [`runtime/build-apk.sh`](runtime/build-apk.sh) (`aapt2`, `zipalign -P 16`,
+`apksigner`; no Gradle), and checks it on an emulator with the shared runtime
+test app: the app finds it, accepts its signer and version, loads `libnode.so`
+from inside its APK and passes the smoke script.
+
+A push to `main` publishes it as the latest
+[GitHub release](https://github.com/x-tech-laboratories/node-android/releases)
+when the package's contents changed, following the X-Tech Application
+Standard's naming:
+
+- tag and version name `v<node version>.<run>`, e.g. `v24.22.1.57` (version
+  name `24.22.1.57`), so every release reads as newer to Obtainium;
+- `versionCode` is the Build workflow's run number, so it rises with every
+  release, also across Node.js upgrades. Do not rename `build.yml`: that
+  restarts the count, and Android would refuse the next release as a
+  downgrade;
+- the APK is always named `x-tech-node-runtime.apk`, so the newest is always at
+  <https://github.com/x-tech-laboratories/node-android/releases/latest/download/x-tech-node-runtime.apk>.
+
+**Only when the contents change.** Phones should not download the same
+Node.js again because a document changed. Before publishing, the release job
+runs [`runtime/payload.sh`](runtime/payload.sh) on the new APK and on the
+latest release's `x-tech-node-runtime.apk` and compares the results: the
+SHA-256 of `lib/arm64-v8a/libnode.so`, `lib/arm64-v8a/libc++_shared.so`,
+`assets/LICENSE`, and of the decoded `AndroidManifest.xml` (with its
+meta-data) without `versionCode`, `versionName` and the SDK it was linked
+against. The signature, the version and `assets/BUILD-INFO.txt` (which names
+the recipe commit) change on every run and are not compared. Same payload:
+no release; different, or no earlier release: publish. The job summary says
+which. Every run also builds the APK a second time with another version and
+checks the payload is the same, so the comparison can skip at all.
+
+Pull requests build and check the package too, signed with a throwaway key,
+and never publish. A push to `main` without the signing secrets
+(`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+the organization's) fails, and so does one signed with any other key.
+
+### Using it from an app
+
+[`NodeRuntime.java`](test/shared-runtime/client/app/src/main/java/nodeandroid/sharedtest/NodeRuntime.java)
+in the test app does all of this; an X-Tech app does the same.
+
+1. **See the package.** From Android 11 an app sees other packages only when
+   it names them. In the app's manifest:
+
+   ```xml
+   <queries>
+     <package android:name="com.xtechlaboratories.noderuntime" />
+   </queries>
+   ```
+
+2. **Find it.** `getPackageInfo("com.xtechlaboratories.noderuntime",
+   GET_META_DATA | GET_SIGNING_CERTIFICATES)` (`GET_SIGNATURES` before
+   Android 9). Not found means not installed: show the install screen.
+3. **Check the signer first.** On Android 9 and later,
+   `PackageManager.hasSigningCertificate(pkg, digest, CERT_INPUT_SHA256)`
+   with the certificate SHA-256 above, compiled into the app; before that,
+   compare SHA-256 of the single `signatures[0]`. Anything else is not the
+   runtime: refuse it and load nothing from it.
+4. **Check the version.** `versionCode` must be at least the oldest the app
+   was built and tested against (the run number of that release). Then the
+   meta-data: `NODE_MAJOR` must be the major the app's JavaScript and native
+   addons were built for, and `NAPI_VERSION` at least the N-API version its
+   addons need. Too old or a different major: show the update screen.
+5. **Load it.** With `applicationInfo.sourceDir` of the runtime:
+
+   ```java
+   String lib = info.sourceDir + "!/lib/arm64-v8a/";
+   System.load(lib + "libc++_shared.so");
+   System.load(lib + "libnode.so");
+   System.loadLibrary("myglue"); // the app's own JNI code, DT_NEEDED libnode.so
+   ```
+
+   The libraries are loaded from inside the APK, never copied. Then start
+   Node with `node::Start()` from the app's own JNI code. Node starts once per
+   process.
+
+When the runtime is updated while an app has it loaded, the app keeps running
+on the old copy, and its next start loads the new one (tested, see
+[docs/shared-runtime.md](docs/shared-runtime.md)). An app that should switch
+sooner can watch `ACTION_PACKAGE_REPLACED` for the runtime and restart its
+Node service at a quiet moment.
+
+### Adding it to Obtainium
+
+A user adds the package to [Obtainium](https://github.com/ImranR98/Obtainium)
+once, and Obtainium keeps it up to date like any X-Tech app:
+
+- in Obtainium, **Add app**, paste
+  `https://github.com/x-tech-laboratories/node-android` and add it; or
+- open `obtainium://add/https://github.com/x-tech-laboratories/node-android`
+  on the phone (for example from an app's install screen). Obtainium handles
+  `obtainium://add/<url>` and `obtainium://add?url=<url>` by opening its Add
+  app page with that URL. A web page or GitHub cannot link to an
+  `obtainium://` address directly; Obtainium's own redirect page can:
+  <https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/x-tech-laboratories/node-android>.
+
+The repository's releases hold only this one APK, so Obtainium needs no
+filter.
 
 ## Changing the recipe
 

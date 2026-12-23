@@ -33,6 +33,17 @@ is and [docs/PATCHES.md](docs/PATCHES.md) for the patches.
 - Pin every GitHub Action to a commit SHA with the version in a comment, and
   pin the NDK version.
 
+## The runtime package and its releases
+
+- A push to `main` publishes the runtime package as a GitHub release
+  (`build.yml`, job `release`) when its contents differ from the latest
+  release's (`runtime/payload.sh`). Pull requests never publish and never
+  use the signing secrets.
+- `versionCode` is `build.yml`'s run number. Do not rename that workflow
+  file: the count would restart and phones would refuse the next release.
+- The package id, the asset name `x-tech-node-runtime.apk` and the signing
+  key never change; apps depend on all three.
+
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `fix:`, `ci:`, `docs:`, `build:`). Releases

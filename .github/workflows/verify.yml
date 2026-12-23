@@ -33,7 +33,7 @@ jobs:
         run: python3 scripts/check-recipe.py
 
       - name: Check shell scripts
-        run: shellcheck scripts/*.sh mobile-src/tools/*.sh test/android-smoke/*.sh test/shared-runtime/*.sh
+        run: shellcheck scripts/*.sh runtime/*.sh mobile-src/tools/*.sh test/android-smoke/*.sh test/shared-runtime/*.sh
 
       - name: Reconstruct the source tree and verify its hash
         run: scripts/prepare.sh "$RUNNER_TEMP/node"
