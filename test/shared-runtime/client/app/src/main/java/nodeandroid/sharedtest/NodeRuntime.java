@@ -185,14 +185,14 @@ public final class NodeRuntime {
     return node;
   }
 
-  /** The distinct files libnode.so is mapped from in this process. */
+  /** The distinct runtime files mapped in this process: libnode.so, or the runtime APK. */
   public static String libnodeMappings() {
     Set<String> paths = new LinkedHashSet<>();
     try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/maps"))) {
       String line;
       while ((line = r.readLine()) != null) {
         int i = line.indexOf('/');
-        if (line.contains("libnode") && i >= 0) {
+        if ((line.contains("libnode") || line.contains("noderuntime")) && i >= 0) {
           paths.add(line.substring(i));
         }
       }

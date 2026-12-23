@@ -53,7 +53,8 @@ record() {
 finish() {
   {
     echo
-    echo "SELinux denials seen: $(grep -c 'avc: *denied' "${RES}"/*.log 2>/dev/null | awk -F: '{s+=$NF} END {print s+0}')"
+    echo "SELinux denials for the test apps (untrusted_app): $(cat "${RES}"/*.log 2> /dev/null | grep 'avc: *denied' | grep -c 'untrusted_app')"
+    cat "${RES}"/*.log 2> /dev/null | grep 'avc: *denied' | grep 'untrusted_app' | sed 's/.*avc:/    avc:/' | sort -u | head -n 10
   } >> "${SUMMARY}"
   cat "${SUMMARY}"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -77,10 +78,13 @@ uninstall() { adb uninstall "$1" > /dev/null 2>&1 || true; }
 instrument() {
   local app=$1 label=$2
   shift 2
+  local since
   adb logcat -c
+  # Only this step's log lines, even where clearing the log does not take.
+  since=$(sh_ date +'%m-%d %H:%M:%S.000')
   adb shell am instrument -w -e nodeVersion "${NODE_VERSION}" "$@" "${app}.test/${RUNNER}" \
     > "${RES}/${label}.txt" 2>&1
-  adb logcat -d > "${RES}/${label}.log" 2>&1
+  adb logcat -d -T "${since}" > "${RES}/${label}.log" 2>&1
   grep -E 'SharedRuntime|NodeAndroidSmoke' "${RES}/${label}.log" >> "${RES}/${label}.txt"
   tr -d '\r' < "${RES}/${label}.txt" | grep -q '^OK (1 test)'
 }
@@ -92,7 +96,7 @@ detail() {
     d=$(grep -m1 -E 'INSTRUMENTATION_RESULT|shortMsg|Process crashed' "${RES}/$1.txt")
   fi
   local avc
-  avc=$(grep -m1 'avc: *denied' "${RES}/$1.log" | sed 's/.*avc:/avc:/')
+  avc=$(grep 'avc: *denied' "${RES}/$1.log" | grep -m1 -E 'untrusted_app|nodeandroid|noderuntime' | sed 's/.*avc:/avc:/')
   printf '%s%s' "${d}" "${avc:+ / ${avc}}"
 }
 state() {
@@ -118,6 +122,7 @@ beat_t() { beat "$1" | grep -o '"t":[0-9]*' | cut -d: -f2; }
 serve_start() {
   local app=$1 way=$2 label=$3 i
   sh_ run-as "${app}" rm -f files/heartbeat.json files/stop
+  [ "${app}" = "${APP1}" ] && adb logcat -c
   adb shell am instrument -w -e nodeVersion "${NODE_VERSION}" -e class "${CLASS}#serve" \
     -e way "${way}" -e holdSeconds 150 "${app}.test/${RUNNER}" > "${RES}/${label}.txt" 2>&1 &
   for i in $(seq 1 90); do
@@ -131,6 +136,11 @@ serve_stop() {
   local app=$1
   sh_ run-as "${app}" touch files/stop
   sleep 3
+}
+# Why the system or Node ended a serving app, from the log saved as <label>.log.
+end_reason() {
+  grep -m3 -E "Killing [0-9]+:${APP1}|Force stopping ${APP1}|Process ${APP1} \(pid [0-9]+\) has died|Fatal signal|SIGSEGV|SIGBUS|SIGILL|Abort message" \
+    "${RES}/$1.log" | sed 's/^.*\(ActivityManager\|libc\|DEBUG\)[^:]*: //' | tr '\n' ' '
 }
 
 # ----- install the test apps (no runtime yet) -----
@@ -162,6 +172,7 @@ smoke "${APP1}" context context-on-extracted
 # ----- memory and page sharing: two apps on the same runtime -----
 if serve_start "${APP1}" extracted mem-one; then
   sleep 5
+  record "app one still beating after 5 s" yes "$([ -n "$(pid_of "${APP1}")" ] && echo yes || echo no)" "$(beat "${APP1}" | grep -o '"beats":[0-9]*')"
   sh_ dumpsys meminfo "${APP1}" > "${RES}/meminfo-one-alone.txt"
   one_alone=$(beat "${APP1}" | grep -o '"libnode":.*')
   if serve_start "${APP2}" extracted mem-two; then
@@ -179,6 +190,9 @@ if serve_start "${APP1}" extracted mem-one; then
   fi
   serve_stop "${APP1}"
   wait
+  adb logcat -d > "${RES}/mem-one.log" 2>&1
+  record "app one served the whole memory test" "SERVE_DONE" \
+    "$(grep -q SERVE_DONE "${RES}/mem-one.txt" && echo SERVE_DONE || echo ended)" "$(end_reason mem-one)"
 else
   record "app serves" yes no "$(tail -n5 "${RES}/mem-one.txt")"
   wait
@@ -187,16 +201,19 @@ fi
 # ----- 4. runtime updated while an app runs with the library loaded -----
 # update_test <way> <new apk> <label>
 update_test() {
-  local way=$1 apk=$2 label=$3 pid1 pid2 t1 t2 out outcome
+  local way=$1 apk=$2 label=$3 pid1 pid2 t1 t2 b1 out outcome
   if ! serve_start "${APP1}" "${way}" "${label}-serve"; then
     record "update while running, way ${way}" "-" "no start" "$(tail -n5 "${RES}/${label}-serve.txt")"
     wait
     return
   fi
+  sleep 5
   pid1=$(pid_of "${APP1}")
   t1=$(beat_t "${APP1}")
+  b1=$(beat "${APP1}" | grep -o '"beats":[0-9]*' | cut -d: -f2)
   out=$(install_apk "${DIST}/${apk}")
   sleep 8
+  adb logcat -d > "${RES}/${label}-serve.log" 2>&1
   pid2=$(pid_of "${APP1}")
   t2=$(beat_t "${APP1}")
   if [ -z "${pid2}" ]; then
@@ -207,7 +224,7 @@ update_test() {
     outcome="pid ${pid1} -> ${pid2}, heartbeat ${t1} -> ${t2}"
   fi
   record "update while running, way ${way}" "-" "${outcome}" \
-    "install: ${out}; after: $(beat "${APP1}" | grep -o '"libnode":{"paths":[^]]*]')"
+    "install: ${out}; beats before update ${b1}; after: $(beat "${APP1}" | grep -o '"libnode":{"paths":[^]]*]'); log: $(end_reason "${label}-serve")"
   serve_stop "${APP1}"
   wait
   tail -n 20 "${RES}/${label}-serve.txt"

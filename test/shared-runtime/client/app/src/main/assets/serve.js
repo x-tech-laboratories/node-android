@@ -1,8 +1,8 @@
 'use strict';
 // Keeps Node running inside the app so the host script can update the runtime
 // package or measure memory meanwhile. Every second it writes
-// heartbeat.json: the time, which libnode.so files are mapped, and the
-// memory of those mappings from /proc/self/smaps.
+// heartbeat.json: the time, which runtime files are mapped (libnode.so, or
+// the runtime APK), and the memory of those mappings from /proc/self/smaps.
 // argv: serve.js <files_dir> <hold_seconds>
 const fs = require('node:fs');
 const net = require('node:net');
@@ -22,7 +22,8 @@ function libnode() {
   let inLib = false;
   for (const line of fs.readFileSync('/proc/self/smaps', 'utf8').split('\n')) {
     if (/^[0-9a-f]+-[0-9a-f]+ /.test(line)) {
-      inLib = line.includes('libnode.so');
+      // libnode.so as a file, or the runtime's APK when it is mapped from inside it.
+      inLib = line.includes('libnode.so') || line.includes('noderuntime');
       if (inLib) paths.add(line.replace(/^(\S+\s+){5}/, '').trim());
       continue;
     }

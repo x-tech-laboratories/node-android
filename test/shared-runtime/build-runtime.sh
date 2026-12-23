@@ -37,12 +37,15 @@ LIB_NAME=com.xtechlaboratories.noderuntime
 extract=true
 libs=yes
 extra=
+multiarch=false
 case "${KIND}" in
   extracted) ;;
   inapk) extract=false ;;
   staticlib)
     extract=false
     PKG="${PKG}.staticlib"
+    # The package manager refuses a shared library with native code otherwise.
+    multiarch=true
     extra="<static-library android:name=\"${LIB_NAME}\" android:version=\"${VC}\" />"
     ;;
   dynlib)
@@ -66,7 +69,8 @@ cat > "${work}/AndroidManifest.xml" <<EOF
       android:label="Node.js runtime"
       android:hasCode="false"
       android:allowBackup="false"
-      android:extractNativeLibs="${extract}">
+      android:extractNativeLibs="${extract}"
+      android:multiArch="${multiarch}">
     <meta-data android:name="nodeandroid.NODE_VERSION" android:value="${NODE_VERSION}" />
     <meta-data android:name="nodeandroid.NODE_MAJOR" android:value="${NODE_MAJOR}" />
     <meta-data android:name="nodeandroid.NAPI_VERSION" android:value="${NAPI_VERSION}" />
