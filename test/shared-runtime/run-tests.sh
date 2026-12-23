@@ -84,7 +84,7 @@ instrument() {
   since=$(sh_ date +'%m-%d %H:%M:%S.000')
   adb shell am instrument -w -e nodeVersion "${NODE_VERSION}" "$@" "${app}.test/${RUNNER}" \
     > "${RES}/${label}.txt" 2>&1
-  adb logcat -d -T "'${since}'" > "${RES}/${label}.log" 2>&1
+  adb shell "logcat -d -T '${since}'" > "${RES}/${label}.log" 2>&1
   grep -E 'SharedRuntime|NodeAndroidSmoke' "${RES}/${label}.log" >> "${RES}/${label}.txt"
   tr -d '\r' < "${RES}/${label}.txt" | grep -q '^OK (1 test)'
 }
@@ -274,8 +274,7 @@ if [ "${API}" -ge 26 ]; then
     "packages: $(sh_ pm list packages | grep -i noderuntime | tr '\n' ' ')"
   smoke "${APP3}" staticlib staticlib-after-v11
   sh_ dumpsys package "${SL}" > "${RES}/staticlib-dumpsys.txt"
-  record "static library versions installed" "10 and 11" "see detail" \
-    "$(grep -E 'Package \[|versionCode=|static library' "${RES}/staticlib-dumpsys.txt" | tr -s ' ' | head -n 8 | tr '\n' ' ')"
+  # With two versions installed, the one no app uses goes first.
   record "uninstall the static library (first try)" "-" "$(adb uninstall "${SL}" 2>&1 | tr -d '\r' | tail -n1)" ""
   record "uninstall the static library (second try, app still uses v10)" "-" "$(adb uninstall "${SL}" 2>&1 | tr -d '\r' | tail -n1)" ""
   smoke "${APP3}" staticlib staticlib-after-uninstall
