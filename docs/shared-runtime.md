@@ -76,7 +76,10 @@ All images had 4 KB pages and SELinux enforcing.
 a few seconds dies with `Fatal signal 4 (SIGILL)` in a `V8Worker` thread
 under that image's old translator. That is the translator, not the shared
 runtime (an app with its own copy of the library would hit the same), and it
-means the update and memory tests could not run on API 30.
+means the update and memory tests could not run on API 30. Since the smoke
+script also checks `Intl.NumberFormat`, the translator stops it there too
+(`SIGILL` in its AdvSIMD decoder), so on API 30 the smoke step is recorded
+but no longer required.
 
 **Oldest versions:** no x86_64 image before API 30 runs arm64 code, and
 GitHub's arm64 runners (`ubuntu-24.04-arm`) cannot help either: they have

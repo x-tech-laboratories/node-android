@@ -166,7 +166,13 @@ record "install runtime (extracted)" Success "$(install_apk "${DIST}/runtime-ext
 launcher "${RT}" launcher-runtime
 launcher "${APP1}" launcher-testapp
 state OK ok-extracted
-smoke "${APP1}" extracted extracted must
+# The API 30 image's ARM translator (ndk_translation 0.2.2) stops with SIGILL
+# on AdvSIMD instructions that Intl.NumberFormat runs, so the smoke script
+# cannot pass there; it is recorded but not required. Real phones are not
+# affected; see docs/shared-runtime.md.
+smoke_must=must
+[ "${API}" = 30 ] && smoke_must=
+smoke "${APP1}" extracted extracted "${smoke_must}"
 smoke "${APP1}" context context-on-extracted
 
 # ----- memory and page sharing: two apps on the same runtime -----
