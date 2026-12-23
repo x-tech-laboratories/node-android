@@ -17,7 +17,7 @@ way. The recommended way is the simplest one (way A below).
 ## What was built
 
 **Runtime package** (`build-runtime.sh`), package id
-`com.xtechlaboratories.noderuntime` (not final):
+`com.xtechlaboratories.noderuntime` (the package id the real runtime package uses; see the README):
 
 - holds only `lib/arm64-v8a/libnode.so` (stripped) and
   `lib/arm64-v8a/libc++_shared.so` (from the NDK; `libnode.so` needs it),

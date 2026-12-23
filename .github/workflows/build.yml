@@ -1,7 +1,10 @@
 name: Build
 
-# Builds libnode.so for Android arm64-v8a from the recipe, then runs the smoke
-# test app on an Android emulator.
+# Builds libnode.so for Android arm64-v8a from the recipe, runs the smoke test
+# app on an Android emulator, builds the X-Tech Node runtime package and checks
+# it on an emulator. A push to main also publishes the package as the latest
+# GitHub release. versionCode is this workflow's run number: renaming this
+# file restarts the count, and Android then refuses the next release as older.
 on:
   pull_request:
   push:
@@ -19,6 +22,10 @@ env:
   ANDROID_NDK_VERSION: r27d
   ANDROID_MIN_SDK: '24'
   ARTIFACT: node-android-arm64-v8a
+  RUNTIME_APK: x-tech-node-runtime.apk
+  # SHA-256 of the X-Tech release key's certificate. A published runtime
+  # signed with anything else fails, since apps pin this digest.
+  RELEASE_CERT_SHA256: 744e1b3d45b346a1778f4af06291cb7489782e39e5907934354b211f3bfddbb7
 
 jobs:
   build:
@@ -225,3 +232,272 @@ jobs:
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: test/android-smoke/run-on-device.sh "${{ needs.build.outputs.node-version }}"
+
+  runtime:
+    name: Build the runtime package
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      version-name: ${{ steps.version.outputs.name }}
+      cert-sha256: ${{ steps.apk.outputs.cert }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: artifact
+
+      - name: Set up the Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          add-to-path: false
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # versionCode is this workflow's run number, so it rises with every run;
+      # the version name, and the release tag, carry the Node.js version.
+      - name: Choose the version
+        id: version
+        env:
+          NODE_VERSION: ${{ needs.build.outputs.node-version }}
+        run: |
+          name="${NODE_VERSION#v}.$GITHUB_RUN_NUMBER"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "runtime $name, versionCode $GITHUB_RUN_NUMBER"
+
+      - name: Prepare the libraries and the build tools
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          tc="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p libs
+          "$tc/bin/llvm-strip" --strip-unneeded -o libs/libnode.so artifact/lib/arm64-v8a/libnode.so
+          cp "$tc/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" libs/
+          h=artifact/include/node/node_version.h
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n1)
+          jar=$(find "$ANDROID_HOME/platforms" -mindepth 1 -maxdepth 1 -regex '.*/android-[0-9]+' | sort -V | tail -n1)/android.jar
+          {
+            echo "NODE_MAJOR=$(sed -n 's/^#define NODE_MAJOR_VERSION \([0-9]*\).*/\1/p' "$h")"
+            echo "NAPI_VERSION=$(sed -n 's/^#define NODE_API_SUPPORTED_VERSION_MAX \([0-9]*\).*/\1/p' "$h")"
+            echo "NODE_VERSION=${{ needs.build.outputs.node-version }}"
+            echo "LIB_DIR=$PWD/libs"
+            echo "NODE_LICENSE=$PWD/artifact/LICENSE"
+            echo "BUILD_INFO=$PWD/artifact/BUILD-INFO.txt"
+            echo "BUILD_TOOLS=$bt"
+            echo "ANDROID_JAR=$jar"
+          } >> "$GITHUB_ENV"
+          ls -l libs
+
+      # A push to main is published, so it is signed with the X-Tech release
+      # key, the organization's secrets that every X-Tech app is signed with.
+      # Everything else (pull requests) gets a throwaway key made here.
+      - name: Get the signing key
+        env:
+          PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          ks="$RUNNER_TEMP/runtime-key.p12"
+          if [ "$PUBLISH" = true ]; then
+            if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+              echo "::error::A published build needs the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS secrets."
+              exit 1
+            fi
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ks"
+            {
+              echo "KS_PASS=$ANDROID_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            } >> "$GITHUB_ENV"
+          else
+            pass=$(openssl rand -hex 16)
+            echo "::add-mask::$pass"
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 \
+              -storepass "$pass" -keypass "$pass" -alias test \
+              -keyalg RSA -keysize 2048 -validity 30 -noprompt \
+              -dname "CN=node-android pull request test key"
+            {
+              echo "KS_PASS=$pass"
+              echo "KEY_ALIAS=test"
+            } >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE=$ks" >> "$GITHUB_ENV"
+
+      - name: Build the runtime APK
+        id: apk
+        env:
+          PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          mkdir -p dist
+          runtime/build-apk.sh "dist/$RUNTIME_APK" "$VERSION_CODE" "$VERSION_NAME"
+          rm -f "$KEYSTORE"
+          echo "KS_PASS=" >> "$GITHUB_ENV"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "dist/$RUNTIME_APK" | tee certs.txt
+          # "Signer #1 certificate ..." or "V2 Signer: certificate ...", by build-tools version.
+          cert=$(grep -m1 'certificate SHA-256 digest: ' certs.txt | sed 's/.*digest: //')
+          [ -n "$cert" ] || { echo "::error::no signer certificate found"; exit 1; }
+          if [ "$PUBLISH" = true ] && [ "$cert" != "$RELEASE_CERT_SHA256" ]; then
+            echo "::error::signed with $cert, not the X-Tech release key $RELEASE_CERT_SHA256"
+            exit 1
+          fi
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
+          "$BUILD_TOOLS/aapt2" dump badging "dist/$RUNTIME_APK" | grep -E "^package|^application-label|^sdkVersion|^targetSdkVersion|uses-permission|launchable" || true
+          "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "dist/$RUNTIME_APK"
+          unzip -lv "dist/$RUNTIME_APK"
+          {
+            echo "### Runtime package $VERSION_NAME"
+            echo
+            echo "- \`$RUNTIME_APK\`: $(stat -c %s "dist/$RUNTIME_APK") bytes, versionCode $VERSION_CODE"
+            echo "- signer certificate SHA-256: \`$cert\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The test app that checks this package on an emulator, built to trust
+      # exactly this package's signer and version.
+      - name: Build the check app's native libraries
+        run: test/shared-runtime/build-client-native.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/artifact"
+
+      - name: Make the smoke script's test certificate
+        if: hashFiles('test/android-smoke/make-test-assets.sh') != ''
+        run: test/android-smoke/make-test-assets.sh --tls-only
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build the check app
+        env:
+          CERT: ${{ steps.apk.outputs.cert }}
+        run: |
+          gradle -p test/shared-runtime/client --no-daemon assembleDebug assembleAndroidTest \
+            -PruntimeCertSha256="$CERT" -PminRuntimeVersionCode="$VERSION_CODE"
+          out=test/shared-runtime/client/app/build/outputs/apk
+          mkdir -p check
+          cp "$out/one/debug/app-one-debug.apk" check/app-one.apk
+          cp "$out/androidTest/one/debug/app-one-debug-androidTest.apk" check/app-one-test.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-apk
+          path: dist
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-check-app
+          path: check
+          retention-days: 7
+          if-no-files-found: error
+
+  runtime-check:
+    name: Check the runtime package on an Android emulator
+    needs: [build, runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-apk
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-check-app
+          path: check
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # API 34 x86_64 Google APIs image with ARM translation; the shared
+      # runtime test found the package works there (docs/shared-runtime.md).
+      - name: Check the package
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: test/shared-runtime/check-runtime-apk.sh "dist/${{ env.RUNTIME_APK }}" check results "${{ needs.build.outputs.node-version }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: runtime-check-results
+          path: results
+          if-no-files-found: warn
+
+  # Each push to main is published as the latest GitHub release, named
+  # v<node version>.<run> (Application Standard, delivery), with the signed
+  # runtime APK under a name that never changes, so
+  # releases/latest/download/x-tech-node-runtime.apk is always the newest.
+  release:
+    name: Publish the release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, smoke, runtime, runtime-check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-apk
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: artifact
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.runtime.outputs.version-name }}
+          CERT: ${{ needs.runtime.outputs.cert-sha256 }}
+        run: |
+          tag="v$VERSION_NAME"
+          previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          git rev-parse -q --verify "$previous^{commit}" > /dev/null 2>&1 || previous=""
+          {
+            echo "X-Tech Node runtime: Node.js ${{ needs.build.outputs.node-version }} for X-Tech apps on Android (arm64-v8a)."
+            echo
+            echo "- package: \`com.xtechlaboratories.noderuntime\`, versionCode $GITHUB_RUN_NUMBER"
+            echo "- signer certificate SHA-256: \`$CERT\`"
+            echo
+            echo '```'
+            cat artifact/BUILD-INFO.txt
+            echo '```'
+            echo
+            echo "## Changes"
+            echo
+            if [ -n "$previous" ]; then
+              git log --format='- %s' "$previous..$GITHUB_SHA"
+            else
+              git log --format='- %s' "$GITHUB_SHA"
+            fi
+          } > notes.md
+          cat notes.md
+          gh release create "$tag" "dist/$RUNTIME_APK" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest \
+            --title "X-Tech Node runtime ${VERSION_NAME%.*} (build $GITHUB_RUN_NUMBER)" \
+            --notes-file notes.md
