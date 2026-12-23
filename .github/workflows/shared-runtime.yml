@@ -126,6 +126,8 @@ jobs:
           done
 
       - name: Build the runtime APKs
+        env:
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           b=test/shared-runtime/build-runtime.sh
           mkdir -p dist
@@ -135,6 +137,13 @@ jobs:
           $b dist/runtime-inapk-11.apk inapk 11 keys/runtime.p12
           $b dist/runtime-staticlib-10.apk staticlib 10 keys/runtime.p12
           $b dist/runtime-staticlib-11.apk staticlib 11 keys/runtime.p12
+          # Placeholder x86_64 libraries, never loaded: only so an x86_64
+          # emulator with Android 15+ accepts the multiArch static library.
+          mkdir -p x86stub
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" x86stub/
+          echo "placeholder, not a library" > x86stub/libnode.so
+          EXTRA_ABI_DIR=x86stub $b dist/runtime-staticlib-emu-10.apk staticlib 10 keys/runtime.p12
+          EXTRA_ABI_DIR=x86stub $b dist/runtime-staticlib-emu-11.apk staticlib 11 keys/runtime.p12
           $b dist/runtime-dynlib.apk dynlib 10 keys/runtime.p12
           # For the refusal checks; the app never loads these, so no libraries.
           $b dist/runtime-old.apk nolib 5 keys/runtime.p12
@@ -243,7 +252,7 @@ jobs:
     name: Emulator API ${{ matrix.api }} (arm64 host)
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 120
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -257,14 +266,12 @@ jobs:
           name: shared-runtime-apks
           path: dist
 
-      - name: Enable KVM if the runner has it
+      # These runners have no /dev/kvm (seen 2026-12-23), so the emulator
+      # runs without acceleration: slow, but it may still answer for API 24.
+      - name: Show the host
         run: |
           uname -m
           ls -l /dev/kvm || echo "no /dev/kvm on this runner"
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
 
       - name: Run the scenarios
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -274,8 +281,8 @@ jobs:
           arch: arm64-v8a
           ram-size: 4096M
           disk-size: 8000M
-          emulator-boot-timeout: 1800
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-boot-timeout: 2400
+          emulator-options: -no-snapshot -no-window -accel off -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: test/shared-runtime/run-tests.sh dist results/api-${{ matrix.api }}-arm64 "${{ needs.build.outputs.node-version }}"
 

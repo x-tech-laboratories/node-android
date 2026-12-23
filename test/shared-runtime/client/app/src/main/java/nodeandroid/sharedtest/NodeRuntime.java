@@ -120,7 +120,20 @@ public final class NodeRuntime {
           + "; sharedLibraryFiles " + join(ctx.getApplicationInfo().sharedLibraryFiles);
       return new Status(v < minVersion ? State.TOO_OLD : State.OK, detail, v, null, null);
     }
-    return new Status(State.NOT_INSTALLED, "not among visible shared libraries: " + seen, -1, null, null);
+    // getSharedLibraries() does not list a static library to the app that
+    // uses it; the system has already checked its version and signer at
+    // install time, so finding its APK on this app's path is enough.
+    String[] files = ctx.getApplicationInfo().sharedLibraryFiles;
+    if (files != null) {
+      for (String f : files) {
+        if (f.contains(PACKAGE)) {
+          return new Status(State.OK, "static library APK on this app's path: " + join(files),
+              -1, null, null);
+        }
+      }
+    }
+    return new Status(State.NOT_INSTALLED, "not among visible shared libraries: " + seen
+        + "; sharedLibraryFiles " + join(files), -1, null, null);
   }
 
   /**

@@ -84,7 +84,7 @@ instrument() {
   since=$(sh_ date +'%m-%d %H:%M:%S.000')
   adb shell am instrument -w -e nodeVersion "${NODE_VERSION}" "$@" "${app}.test/${RUNNER}" \
     > "${RES}/${label}.txt" 2>&1
-  adb logcat -d -T "${since}" > "${RES}/${label}.log" 2>&1
+  adb logcat -d -T "'${since}'" > "${RES}/${label}.log" 2>&1
   grep -E 'SharedRuntime|NodeAndroidSmoke' "${RES}/${label}.log" >> "${RES}/${label}.txt"
   tr -d '\r' < "${RES}/${label}.txt" | grep -q '^OK (1 test)'
 }
@@ -140,7 +140,7 @@ serve_stop() {
 # Why the system or Node ended a serving app, from the log saved as <label>.log.
 end_reason() {
   grep -m3 -E "Killing [0-9]+:${APP1}|Force stopping ${APP1}|Process ${APP1} \(pid [0-9]+\) has died|Fatal signal|SIGSEGV|SIGBUS|SIGILL|Abort message" \
-    "${RES}/$1.log" | sed 's/^.*\(ActivityManager\|libc\|DEBUG\)[^:]*: //' | tr '\n' ' '
+    "${RES}/$1.log" | grep -vE 'start instr|finished inst' | sed 's/^.*\(ActivityManager\|libc\|DEBUG\)[^:]*: //' | tr '\n' ' '
 }
 
 # ----- install the test apps (no runtime yet) -----
@@ -191,8 +191,8 @@ if serve_start "${APP1}" extracted mem-one; then
   serve_stop "${APP1}"
   wait
   adb logcat -d > "${RES}/mem-one.log" 2>&1
-  record "app one served the whole memory test" "SERVE_DONE" \
-    "$(grep -q SERVE_DONE "${RES}/mem-one.txt" && echo SERVE_DONE || echo ended)" "$(end_reason mem-one)"
+  record "app one served the whole memory test" "ended rc=0" \
+    "$(grep -q 'serve way=extracted ended rc=0' "${RES}/mem-one.log" && echo 'ended rc=0' || echo 'did not end cleanly')" "$(end_reason mem-one)"
 else
   record "app serves" yes no "$(tail -n5 "${RES}/mem-one.txt")"
   wait
@@ -257,16 +257,28 @@ if [ "${API}" -ge 26 ]; then
   case "${out}" in *Failure*|*failed*) r=Failure ;; esac
   record "install app using <uses-static-library>, library missing" Failure "${r}" "${out}"
   uninstall "${APP3}"
-  record "install static library v10" Success "$(install_apk "${DIST}/runtime-staticlib-10.apk")" ""
+  out=$(install_apk "${DIST}/runtime-staticlib-10.apk")
+  record "install static library v10 (arm64 only)" Success "${out}" ""
+  sl=runtime-staticlib
+  case "${out}" in
+    *multiArch*)
+      sl=runtime-staticlib-emu
+      record "install static library v10 with placeholder x86_64 libs" Success \
+        "$(install_apk "${DIST}/${sl}-10.apk")" "emulator only: the device runs x86_64 natively"
+      ;;
+  esac
   record "install app using it" Success "$(install_apk -g "${DIST}/app-staticlib.apk")" ""
   install_apk "${DIST}/app-staticlib-test.apk" > /dev/null
   smoke "${APP3}" staticlib staticlib
-  record "install static library v11 beside v10" Success "$(install_apk "${DIST}/runtime-staticlib-11.apk")" \
+  record "install static library v11 beside v10" Success "$(install_apk "${DIST}/${sl}-11.apk")" \
     "packages: $(sh_ pm list packages | grep -i noderuntime | tr '\n' ' ')"
   smoke "${APP3}" staticlib staticlib-after-v11
-  record "uninstall the static library while an app uses it" "-" \
-    "$(adb uninstall "${SL}" 2>&1 | tr -d '\r' | tail -n1)" \
-    "packages after: $(sh_ pm list packages | grep -i noderuntime | tr '\n' ' ')"
+  sh_ dumpsys package "${SL}" > "${RES}/staticlib-dumpsys.txt"
+  record "static library versions installed" "10 and 11" "see detail" \
+    "$(grep -E 'Package \[|versionCode=|static library' "${RES}/staticlib-dumpsys.txt" | tr -s ' ' | head -n 8 | tr '\n' ' ')"
+  record "uninstall the static library (first try)" "-" "$(adb uninstall "${SL}" 2>&1 | tr -d '\r' | tail -n1)" ""
+  record "uninstall the static library (second try, app still uses v10)" "-" "$(adb uninstall "${SL}" 2>&1 | tr -d '\r' | tail -n1)" ""
+  smoke "${APP3}" staticlib staticlib-after-uninstall
   uninstall "${APP3}"
   uninstall "${SL}"
   uninstall "${SL}"

@@ -23,6 +23,10 @@
 #   LIB_DIR       directory with libnode.so and libc++_shared.so (arm64-v8a)
 #   NODE_LICENSE  Node.js's LICENSE file
 #   NODE_VERSION  e.g. v24.22.1;  NODE_MAJOR e.g. 24;  NAPI_VERSION e.g. 10
+#   EXTRA_ABI_DIR optional, staticlib only: a directory whose .so files go in
+#                 as lib/x86_64/. Newer Android refuses a multiArch library
+#                 that lacks any ABI the device runs natively, and an x86_64
+#                 emulator runs x86_64 natively. Emulator tests only.
 #   KS_PASS       keystore password
 #   RUNTIME_PACKAGE  package id (default com.xtechlaboratories.noderuntime)
 set -euo pipefail
@@ -88,6 +92,10 @@ cp "${NODE_LICENSE}" "${work}/stage/assets/LICENSE"
 if [ "${libs}" = yes ]; then
   mkdir -p "${work}/stage/lib/arm64-v8a"
   cp "${LIB_DIR}/libnode.so" "${LIB_DIR}/libc++_shared.so" "${work}/stage/lib/arm64-v8a/"
+  if [ -n "${EXTRA_ABI_DIR:-}" ]; then
+    mkdir -p "${work}/stage/lib/x86_64"
+    cp "${EXTRA_ABI_DIR}"/*.so "${work}/stage/lib/x86_64/"
+  fi
 fi
 (
   cd "${work}/stage"
