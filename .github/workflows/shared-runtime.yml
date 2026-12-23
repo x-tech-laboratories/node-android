@@ -154,6 +154,10 @@ jobs:
           echo "RUNTIME_CERT_SHA256=$cert" >> "$GITHUB_ENV"
           "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml dist/runtime-staticlib-10.apk
 
+      # The smoke script's TLS check needs a certificate (not kept in the repository).
+      - name: Make the test certificate
+        run: test/android-smoke/make-test-assets.sh --tls-only
+
       - name: Build the test app's native libraries
         run: test/shared-runtime/build-client-native.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/artifact"
 

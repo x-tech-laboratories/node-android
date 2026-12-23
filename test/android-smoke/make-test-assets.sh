@@ -15,6 +15,7 @@
 # upgrade that moves to another ICU fails here until they are updated.
 #
 # Usage: test/android-smoke/make-test-assets.sh <node_version>   (e.g. v24.22.1)
+#        test/android-smoke/make-test-assets.sh --tls-only     (certificate only)
 set -euo pipefail
 
 NODE_TAG=$1
@@ -34,6 +35,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
   -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -keyout "${ASSETS}/tls/key.pem" -out "${ASSETS}/tls/cert.pem" 2>/dev/null
 echo "made a self-signed test certificate in ${ASSETS}/tls"
+[ "${NODE_TAG}" = --tls-only ] && exit 0
 
 dep_url="https://raw.githubusercontent.com/nodejs/node/${NODE_TAG}/tools/icu/current_ver.dep"
 curl -fsSL --retry 3 -o "${work}/current_ver.dep" "${dep_url}"
