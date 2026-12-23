@@ -209,16 +209,19 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       # GitHub's runners are x86_64 and cannot run an arm64 emulator at a
-      # usable speed. The API 30 Google APIs x86_64 image ships Google's ARM
+      # usable speed. The API 34 Google APIs x86_64 image ships Google's ARM
       # translation layer, so the arm64-only app installs and runs translated.
       # This proves the library loads and works in an app; it does not prove
-      # 16 KB pages or native arm64 speed, which need a real phone.
+      # 16 KB pages or native arm64 speed, which need a real phone. Not API 30:
+      # its older translator stops with SIGILL on some AdvSIMD instructions
+      # (seen in Intl.NumberFormat), which real arm64 phones run.
       - name: Run the smoke test
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 30
+          api-level: 34
           target: google_apis
           arch: x86_64
+          ram-size: 4096M
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: test/android-smoke/run-on-device.sh "${{ needs.build.outputs.node-version }}"

@@ -144,10 +144,12 @@ a small N-API addon built against the library. A second run,
 names format. [`make-test-assets.sh`](test/android-smoke/make-test-assets.sh)
 makes the certificate and fetches that data file, checked by hash.
 
-GitHub's runners are x86_64, so the emulator is an x86_64 Android 11 image
+GitHub's runners are x86_64, so the emulator is an x86_64 Android 14 image
 that runs the arm64 app through Google's ARM translation layer. That shows
 the library loads and works in an app, but not how it behaves with 16 KB
-pages or at native speed. Those need a real arm64 phone.
+pages or at native speed. Those need a real arm64 phone. The Android 11
+image is not used: its older translator stops with `SIGILL` on some AdvSIMD
+instructions (it did in `Intl.NumberFormat`) that arm64 phones run.
 
 ## Licence
 
