@@ -12,10 +12,11 @@ torque) build with a real host compiler during the cross-compile; an
 opt-in ccache wrap (NODE_ANDROID_CCACHE) lives here because this script
 overwrites CC/CXX with the NDK toolchain; the NDK sysroot is passed to
 gyp for the cpufeatures target; configure always runs as a shared
-library with full ICU, and its failure stops the script. Also removes
-upstream's configure-time "patch -f android-patches/..." mechanism,
-which mutates the source tree during a build; see the v8 trap handler
-patch for where that edit went.
+library with English-only ICU, without the inspector and without the
+bundled TypeScript stripper (amaro), and its failure stops the script.
+Also removes upstream's configure-time "patch -f android-patches/..."
+mechanism, which mutates the source tree during a build; see the v8
+trap handler patch for where that edit went.
 
 node-android: taken from nodejs-mobile's recipe; the iOS dest-os switch,
 the lite flavor switch and the sccache wrap were removed, and a ccache
@@ -26,11 +27,11 @@ Co-authored-by: Andre Staltz <andre@staltz.com>
 Co-authored-by: Julia Samól <j.samol@papers.ch>
 Co-authored-by: Vincent Breitmoser <look@my.amazin.horse>
 ---
- android_configure.py | 42 +++++++++++++++++++++++++++---------------
- 1 file changed, 27 insertions(+), 15 deletions(-)
+ android_configure.py | 45 +++++++++++++++++++++++++++++---------------
+ 1 file changed, 30 insertions(+), 15 deletions(-)
 
 diff --git a/android_configure.py b/android_configure.py
-index 5cea0393f4..8110540bf0 100644
+index 5cea0393f4..15e7ad6926 100644
 --- a/android_configure.py
 +++ b/android_configure.py
 @@ -1,25 +1,14 @@
@@ -70,7 +71,7 @@ index 5cea0393f4..8110540bf0 100644
      toolchain_path = android_ndk_path + "/toolchains/llvm/prebuilt/darwin-x86_64"
  
  elif platform.system() == "Linux":
-@@ -65,13 +54,36 @@ elif platform.system() == "Linux":
+@@ -65,13 +54,39 @@ elif platform.system() == "Linux":
  os.environ['PATH'] += os.pathsep + toolchain_path + "/bin"
  os.environ['CC'] = toolchain_path + "/bin/" + TOOLCHAIN_PREFIX + android_sdk_version + "-" +  "clang"
  os.environ['CXX'] = toolchain_path + "/bin/" + TOOLCHAIN_PREFIX + android_sdk_version + "-" + "clang++"
@@ -102,9 +103,12 @@ index 5cea0393f4..8110540bf0 100644
  
  if os.path.exists("./configure"):
 -    os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --cross-compiling")
-+    # node-android: one build with the full feature set (node:sqlite,
-+    # inspector, full ICU), as a shared library for the app to load.
-+    rc = os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --with-intl=full-icu --cross-compiling --shared")
++    # node-android: one build, as a shared library for the app to load, cut
++    # to what a phone daemon needs: English-only ICU (small-icu; full data can
++    # still be loaded at start with --icu-data-dir), no inspector (no remote
++    # debugging on a phone), and no bundled TypeScript stripper (amaro; the
++    # daemons ship plain JavaScript). node:sqlite stays on.
++    rc = os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --with-intl=small-icu --without-inspector --without-amaro --cross-compiling --shared")
 +    if rc != 0:
 +        print("\033[91mError: \033[0m" + "configure failed")
 +        sys.exit(1)

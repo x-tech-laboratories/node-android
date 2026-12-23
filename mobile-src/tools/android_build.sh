@@ -22,6 +22,18 @@ cd "${ROOT}"
 # pages, and Google Play requires native libraries to load on them.
 export LDFLAGS="${LDFLAGS:-} -Wl,-z,max-page-size=16384"
 
+# Compile the library for size: -Oz, ThinLTO across all of it, and identical
+# code folding at link time (section garbage collection is set in
+# common.gypi). gyp puts these environment flags after its own, so -Oz wins
+# over the -O3/-O2 the gyp files set. They reach target code only; the host
+# tools (mksnapshot, torque) read CFLAGS_host and friends instead. LTO objects
+# are LLVM bitcode, so the target archives are made with the NDK's llvm-ar.
+SIZE_FLAGS="-Oz -flto=thin"
+export CFLAGS="${CFLAGS:-} ${SIZE_FLAGS}"
+export CXXFLAGS="${CXXFLAGS:-} ${SIZE_FLAGS}"
+export LDFLAGS="${LDFLAGS} ${SIZE_FLAGS} -Wl,--icf=all"
+export AR_target="${NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+
 ./android-configure "${NDK}" "${SDK_VERSION}" arm64
 make -j "$(getconf _NPROCESSORS_ONLN)"
 

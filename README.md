@@ -2,20 +2,44 @@
 
 X-Tech's build of [Node.js](https://nodejs.org) as a library for Android
 apps. An app loads `libnode.so` and runs a real Node.js process inside
-itself, with the full standard library (including `node:sqlite`) and
-support for native N-API addons.
+itself, with the standard library (including `node:sqlite`) and support
+for native N-API addons.
 
 | | |
 |---|---|
 | Node.js | v24.22.1 (official release tag) |
 | Android ABI | `arm64-v8a`, 16 KB page aligned |
 | Minimum Android | API 24 (Android 7.0) |
-| Build identity | `process.versions.mobile`, e.g. `"24.22.1-1"` |
+| Build identity | `process.versions.mobile`, e.g. `"24.22.1-2"` |
+| Left out | ICU data for languages other than English, the inspector, the bundled TypeScript stripper (amaro) |
+| Compiled with | `-Oz`, ThinLTO, identical code folding, section garbage collection |
 
 `process.version` is exactly the upstream version. `process.versions.mobile`
 is the upstream version plus `-<revision>`, where the revision counts
 node-android builds of that Node.js version. It is set in
 [`mobile-src/src/node_mobile_version.h`](mobile-src/src/node_mobile_version.h).
+
+### What is left out, and what that means
+
+The library is cut for size, since every phone that runs an X-Tech app
+carries it:
+
+- **English-only ICU** (`--with-intl=small-icu`). `Intl` and
+  `toLocaleString()` format English fully; any other locale falls back to
+  English without an error. Full ICU data can still be loaded at start
+  without rebuilding: pass `--icu-data-dir=<dir>` (or set `NODE_ICU_DATA`)
+  to a directory holding the full `icudt<N>l.dat` for the same ICU version
+  (`process.versions.icu`). The smoke test checks this; the library itself
+  does not ship that file.
+- **No inspector** (`--without-inspector`): no `node:inspector` module and no
+  `--inspect`, so no remote debugging of a daemon on a phone.
+- **No TypeScript type stripping** (`--without-amaro`): Node cannot run
+  `.ts` files directly; ship plain JavaScript.
+- **Built for size**: `-Oz`, ThinLTO and the linker's identical code
+  folding (`--icf=all`), set in
+  [`mobile-src/tools/android_build.sh`](mobile-src/tools/android_build.sh).
+  JavaScript speed is V8's and does not change; native code is a little
+  slower than with `-O3`.
 
 ## How it works
 
@@ -97,7 +121,8 @@ node-android changed. In short:
 - [`verify.yml`](.github/workflows/verify.yml) runs on every pull request:
   the recipe checks, `shellcheck`, `prepare.sh` against a fresh clone of the
   tag, and a configure run (no compile) for Android arm64 that confirms
-  `node:sqlite` is on.
+  `node:sqlite` is on and ICU, the inspector and amaro are configured as
+  above.
 - [`build.yml`](.github/workflows/build.yml) builds the library, checks it is
   an arm64 ELF with 16 KB aligned segments that exports `node::Start` and the
   N-API functions, and then runs the smoke test app on an Android emulator.
@@ -108,8 +133,16 @@ node-android changed. In short:
 The smoke test runs [`smoke.js`](test/android-smoke/app/src/main/assets/smoke.js)
 inside the app: it checks `process.version`, opens an in-memory
 `node:sqlite` database and queries it, writes and reads a file in the app's
-files directory, connects a client to a TCP server on `127.0.0.1`, and loads
-a small N-API addon built against the library.
+files directory, connects a client to a TCP server on `127.0.0.1`, sends and
+receives UDP on `127.0.0.1`, sends a UDP broadcast to `255.255.255.255`,
+joins the multicast group `224.0.0.251`, completes a TLS handshake between a
+server and a client on `127.0.0.1` with a self-signed certificate made for the
+run, formats an English date and checks another locale falls back, and loads
+a small N-API addon built against the library. A second run,
+[`icu.js`](test/android-smoke/app/src/main/assets/icu.js), starts Node with
+`--icu-data-dir` pointing at the full ICU data file and checks German month
+names format. [`make-test-assets.sh`](test/android-smoke/make-test-assets.sh)
+makes the certificate and fetches that data file, checked by hash.
 
 GitHub's runners are x86_64, so the emulator is an x86_64 Android 11 image
 that runs the arm64 app through Google's ARM translation layer. That shows

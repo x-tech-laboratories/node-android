@@ -41,7 +41,7 @@ build except where said.
 
 | Patch | What it does | Origin | Removed by node-android |
 |---|---|---|---|
-| `build-Android-toolchain-wrapper-android_configure.py.patch` | Android configure wrapper: host compiler for host tools, NDK sysroot for gyp, shared library with full ICU, no tree-mutating `patch -f` step | nodejs-mobile line (MacLennan; Bernardo, Staltz, Samól, Breitmoser) | iOS `--dest-os` and `--ios-simulator` in `configure.py`; lite flavor switch; sccache wrap (replaced by an opt-in ccache wrap); configure failure now stops the script |
+| `build-Android-toolchain-wrapper-android_configure.py.patch` | Android configure wrapper: host compiler for host tools, NDK sysroot for gyp, shared library with English-only ICU and without the inspector or amaro, no tree-mutating `patch -f` step | nodejs-mobile line (MacLennan; Bernardo, Staltz, Samól, Breitmoser) | iOS `--dest-os` and `--ios-simulator` in `configure.py`; lite flavor switch; sccache wrap (replaced by an opt-in ccache wrap); configure failure now stops the script |
 | `build-Android-platform-settings-in-common.gypi.patch` | build-id and section garbage collection on Android; host `-m32`/`-m64` (nodejs/node#57748) | nodejs-mobile line (MacLennan; Bernardo, Staltz, Samól, Matos) | all iOS xcode settings and conditions |
 | `build-Android-targets-in-node.gyp-node.gypi.patch` | no cctest or openssl CLI on Android; `NODE_MOBILE` define | nodejs-mobile line (MacLennan; Bernardo, Staltz, Samól) | iOS framework linking and conditions; the WebAssembly polyfill source |
 | `build-v8-Android-host-target-settings-in-v8.gyp.patch` | host/target split for mksnapshot and torque, libatomic, NDK cpufeatures, GN scrape fixes for Maglev/TurboFan off (nodejs/node#57748 in part) | nodejs-mobile line (MacLennan; Bernardo, Staltz, Samól, DiamondYuan) | iOS host settings in `toolchain.gypi`; `ios` in the x64 trap handler source list |
@@ -79,7 +79,7 @@ addon instead ([`test/android-smoke/native/addon.c`](../test/android-smoke/nativ
 | File | Origin |
 |---|---|
 | `src/node_mobile_version.h` | written for node-android (the nodejs-mobile file of the same name had the version typed in by hand; this one derives it from `node_version.h`) |
-| `tools/android_build.sh` | rewritten for node-android, after nodejs-mobile's script of the same name: arm64 only, 16 KB page alignment built in, collects headers and LICENSE |
+| `tools/android_build.sh` | rewritten for node-android, after nodejs-mobile's script of the same name: arm64 only, 16 KB page alignment and the compile-for-size flags (`-Oz`, ThinLTO, identical code folding) built in, collects headers and LICENSE |
 | `tools/copy_libnode_headers.sh` | rewritten for node-android, after nodejs-mobile's script of the same name |
 
 ## Scripts

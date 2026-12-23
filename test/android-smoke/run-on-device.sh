@@ -19,20 +19,36 @@ echo "page size:      $(adb shell getconf PAGE_SIZE)"
 adb install -r -g "${APK}"
 adb install -r -g "${TEST_APK}"
 
-set +e
-OUT=$(adb shell am instrument -w -e nodeVersion "${VERSION}" \
-  "${PKG}.test/androidx.test.runner.AndroidJUnitRunner" 2>&1)
-set -e
-echo "${OUT}"
+# Node.js starts once per process; each am instrument call is a new process.
+status=0
+run_test() {
+  local method=$1 log=$2 result=$3 out
+  echo "===== ${method} ====="
+  set +e
+  out=$(adb shell am instrument -w -e nodeVersion "${VERSION}" \
+    -e class "${PKG}.SmokeTest#${method}" \
+    "${PKG}.test/androidx.test.runner.AndroidJUnitRunner" 2>&1)
+  set -e
+  echo "${out}"
+  echo "----- node output -----"
+  adb shell run-as "${PKG}" cat "files/${log}" || true
+  echo "----- ${result} -----"
+  adb shell run-as "${PKG}" cat "files/${result}" || true
+  if echo "${out}" | grep -q '^OK (1 test)'; then
+    echo "${method}: PASS"
+  else
+    echo "::error::${method} failed"
+    status=1
+  fi
+}
 
-echo "----- node output -----"
-adb shell run-as "${PKG}" cat files/smoke.log || true
-echo "----- smoke-result.json -----"
-adb shell run-as "${PKG}" cat files/smoke-result.json || true
+run_test nodeRunsSmokeScript smoke.log smoke-result.json
+run_test nodeLoadsFullIcuData icu.log icu-result.json
+
 echo "----- logcat -----"
 adb logcat -d -s NodeAndroidSmoke:I || true
 
-if echo "${OUT}" | grep -q '^OK (1 test)'; then
+if [ "${status}" = 0 ]; then
   echo "Android smoke: PASS"
 else
   echo "::error::Android smoke test failed"
