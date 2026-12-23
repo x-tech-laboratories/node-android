@@ -110,7 +110,7 @@ jobs:
       - name: Find the Android build tools
         run: |
           bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n1)
-          jar=$(find "$ANDROID_HOME/platforms" -mindepth 1 -maxdepth 1 -name 'android-[0-9]*' | sort -V | tail -n1)/android.jar
+          jar=$(find "$ANDROID_HOME/platforms" -mindepth 1 -maxdepth 1 -regex '.*/android-[0-9]+' | sort -V | tail -n1)/android.jar
           echo "build tools $bt, platform $jar"
           echo "BUILD_TOOLS=$bt" >> "$GITHUB_ENV"
           echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
@@ -140,8 +140,10 @@ jobs:
           $b dist/runtime-old.apk nolib 5 keys/runtime.p12
           NODE_MAJOR=25 $b dist/runtime-major25.apk nolib 12 keys/runtime.p12
           $b dist/runtime-impostor.apk nolib 10 keys/impostor.p12
-          cert=$("$BUILD_TOOLS/apksigner" verify --print-certs dist/runtime-extracted-10.apk \
-                 | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          "$BUILD_TOOLS/apksigner" verify --print-certs dist/runtime-extracted-10.apk
+          # SHA-256 of the DER certificate, the form PackageManager compares.
+          cert=$(keytool -exportcert -keystore keys/runtime.p12 -storepass "$KS_PASS" -alias runtime \
+                 | sha256sum | cut -d' ' -f1)
           echo "runtime signing certificate SHA-256: $cert"
           echo "RUNTIME_CERT_SHA256=$cert" >> "$GITHUB_ENV"
           "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml dist/runtime-staticlib-10.apk
@@ -155,7 +157,7 @@ jobs:
 
       - name: Build the test apps
         run: |
-          gradle -p test/shared-runtime/client --no-daemon assembleDebug assembleDebugAndroidTest \
+          gradle -p test/shared-runtime/client --no-daemon assembleDebug assembleAndroidTest \
             -PruntimeCertSha256="$RUNTIME_CERT_SHA256"
           out=test/shared-runtime/client/app/build/outputs/apk
           for f in one two staticlib; do
