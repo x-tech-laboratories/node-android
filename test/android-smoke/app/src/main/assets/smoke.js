@@ -173,12 +173,19 @@ async function main() {
   // English-only ICU: English formats fully, any other locale falls back to
   // English without throwing.
   await check('intl', () => {
+    // Each step is logged first, so a crash inside ICU shows where it was.
+    const step = (text) => console.log(`  intl: ${text}`);
     const jan = new Date(2026, 0, 1);
+    step('en-US DateTimeFormat');
     const en = new Intl.DateTimeFormat('en-US', { month: 'long' }).format(jan);
     assert.strictEqual(en, 'January');
+    step('en-US NumberFormat');
     assert.strictEqual(new Intl.NumberFormat('en-US').format(1234.5), '1,234.5');
+    step('de-DE DateTimeFormat');
     const de = new Intl.DateTimeFormat('de-DE', { month: 'long' });
+    step('de-DE format');
     const deText = de.format(jan);
+    step('de-DE resolvedOptions');
     assert.strictEqual(typeof deText, 'string');
     return {
       icu: process.versions.icu,

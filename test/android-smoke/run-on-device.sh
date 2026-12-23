@@ -47,6 +47,10 @@ run_test nodeLoadsFullIcuData icu.log icu-result.json
 
 echo "----- logcat -----"
 adb logcat -d -s NodeAndroidSmoke:I || true
+# A native crash in Node leaves its backtrace here, not in Node's output.
+echo "----- crashes -----"
+adb logcat -d -b crash || true
+adb logcat -d -s DEBUG:* libc:F || true
 
 if [ "${status}" = 0 ]; then
   echo "Android smoke: PASS"
