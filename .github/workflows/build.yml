@@ -2,8 +2,8 @@ name: Build
 
 # Builds libnode.so for Android arm64-v8a from the recipe, runs the smoke test
 # app on an Android emulator, builds the X-Tech Node runtime package and checks
-# it on an emulator. A push to main also publishes the package as the latest
-# GitHub release. versionCode is this workflow's run number: renaming this
+# it on an emulator. A push to main that changes the package's contents also
+# publishes it as the latest GitHub release. versionCode is this workflow's run number: renaming this
 # file restarts the count, and Android then refuses the next release as older.
 on:
   pull_request:
@@ -336,10 +336,20 @@ jobs:
         id: apk
         env:
           PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          RUNTIME_TEMP_APK: ${{ runner.temp }}/runtime-again.apk
         run: |
           mkdir -p dist
           runtime/build-apk.sh "dist/$RUNTIME_APK" "$VERSION_CODE" "$VERSION_NAME"
+          # The release job publishes only when this payload differs from the
+          # latest release's. A second build with another version must give
+          # the same payload, or that comparison could never skip.
+          runtime/build-apk.sh "$RUNTIME_TEMP_APK" "$((VERSION_CODE + 1))" "$VERSION_NAME.1"
           rm -f "$KEYSTORE"
+          runtime/payload.sh "dist/$RUNTIME_APK" | tee dist/payload.txt
+          runtime/payload.sh "$RUNTIME_TEMP_APK" > payload-again.txt
+          rm -f "$RUNTIME_TEMP_APK"
+          diff dist/payload.txt payload-again.txt \
+            || { echo "::error::the payload changes with the version alone"; exit 1; }
           echo "KS_PASS=" >> "$GITHUB_ENV"
           "$BUILD_TOOLS/apksigner" verify --print-certs "dist/$RUNTIME_APK" | tee certs.txt
           # "Signer #1 certificate ..." or "V2 Signer: certificate ...", by build-tools version.
@@ -358,6 +368,12 @@ jobs:
             echo
             echo "- \`$RUNTIME_APK\`: $(stat -c %s "dist/$RUNTIME_APK") bytes, versionCode $VERSION_CODE"
             echo "- signer certificate SHA-256: \`$cert\`"
+            echo
+            echo "Payload (what the release job compares):"
+            echo
+            echo '```'
+            cat dist/payload.txt
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The test app that checks this package on an emulator, built to trust
@@ -442,8 +458,9 @@ jobs:
           path: results
           if-no-files-found: warn
 
-  # Each push to main is published as the latest GitHub release, named
-  # v<node version>.<run> (Application Standard, delivery), with the signed
+  # A push to main whose package contents changed is published as the latest
+  # GitHub release, named v<node version>.<run> (Application Standard,
+  # delivery), with the signed
   # runtime APK under a name that never changes, so
   # releases/latest/download/x-tech-node-runtime.apk is always the newest.
   release:
@@ -469,7 +486,53 @@ jobs:
           name: ${{ env.ARTIFACT }}
           path: artifact
 
+      # Publish only when the package's contents changed: the libraries,
+      # Node's licence and the manifest (without its version), compared with
+      # the latest release's x-tech-node-runtime.apk by runtime/payload.sh.
+      # Signing, the version and BUILD-INFO.txt differ on every run and are
+      # not compared. With no earlier release, publish.
+      - name: Compare with the latest release
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n1)
+          export BUILD_TOOLS
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -z "$latest" ]; then
+            publish=true
+            why="no earlier release"
+          else
+            mkdir -p latest
+            gh release download "$latest" --repo "$GITHUB_REPOSITORY" --pattern "$RUNTIME_APK" --dir latest
+            runtime/payload.sh "latest/$RUNTIME_APK" > latest-payload.txt
+            if diff latest-payload.txt dist/payload.txt > payload.diff; then
+              publish=false
+              why="same payload as $latest"
+            else
+              publish=true
+              why="payload differs from $latest"
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release"
+            echo
+            if [ "$publish" = true ]; then
+              echo "Publishing v${{ needs.runtime.outputs.version-name }}: $why."
+            else
+              echo "Not publishing: $why."
+            fi
+            if [ -s payload.diff ]; then
+              echo
+              echo '```diff'
+              cat payload.diff
+              echo '```'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Publish
+        if: steps.compare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ needs.runtime.outputs.version-name }}

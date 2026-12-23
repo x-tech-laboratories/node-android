@@ -35,9 +35,10 @@ is and [docs/PATCHES.md](docs/PATCHES.md) for the patches.
 
 ## The runtime package and its releases
 
-- Every push to `main` publishes the runtime package as a GitHub release
-  (`build.yml`, job `release`). Pull requests never publish and never use
-  the signing secrets.
+- A push to `main` publishes the runtime package as a GitHub release
+  (`build.yml`, job `release`) when its contents differ from the latest
+  release's (`runtime/payload.sh`). Pull requests never publish and never
+  use the signing secrets.
 - `versionCode` is `build.yml`'s run number. Do not rename that workflow
   file: the count would restart and phones would refuse the next release.
 - The package id, the asset name `x-tech-node-runtime.apk` and the signing

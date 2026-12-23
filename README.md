@@ -112,9 +112,10 @@ with [`runtime/build-apk.sh`](runtime/build-apk.sh) (`aapt2`, `zipalign -P 16`,
 test app: the app finds it, accepts its signer and version, loads `libnode.so`
 from inside its APK and passes the smoke script.
 
-Each push to `main` publishes it as the latest
-[GitHub release](https://github.com/x-tech-laboratories/node-android/releases),
-following the X-Tech Application Standard:
+A push to `main` publishes it as the latest
+[GitHub release](https://github.com/x-tech-laboratories/node-android/releases)
+when the package's contents changed, following the X-Tech Application
+Standard's naming:
 
 - tag and version name `v<node version>.<run>`, e.g. `v24.22.1.57` (version
   name `24.22.1.57`), so every release reads as newer to Obtainium;
@@ -124,6 +125,19 @@ following the X-Tech Application Standard:
   downgrade;
 - the APK is always named `x-tech-node-runtime.apk`, so the newest is always at
   <https://github.com/x-tech-laboratories/node-android/releases/latest/download/x-tech-node-runtime.apk>.
+
+**Only when the contents change.** Phones should not download the same
+Node.js again because a document changed. Before publishing, the release job
+runs [`runtime/payload.sh`](runtime/payload.sh) on the new APK and on the
+latest release's `x-tech-node-runtime.apk` and compares the results: the
+SHA-256 of `lib/arm64-v8a/libnode.so`, `lib/arm64-v8a/libc++_shared.so`,
+`assets/LICENSE`, and of the decoded `AndroidManifest.xml` (with its
+meta-data) without `versionCode`, `versionName` and the SDK it was linked
+against. The signature, the version and `assets/BUILD-INFO.txt` (which names
+the recipe commit) change on every run and are not compared. Same payload:
+no release; different, or no earlier release: publish. The job summary says
+which. Every run also builds the APK a second time with another version and
+checks the payload is the same, so the comparison can skip at all.
 
 Pull requests build and check the package too, signed with a throwaway key,
 and never publish. A push to `main` without the signing secrets
