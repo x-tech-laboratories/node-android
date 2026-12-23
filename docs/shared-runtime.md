@@ -10,7 +10,8 @@ versions, and what is only reading of documentation. The test lives in
 **Short answer:** yes. An app built without `libnode.so` found a separate
 runtime package, checked its signer and version, loaded `libnode.so` from it
 and passed the full smoke test, on every emulator image that can run arm64
-code (Android 11 to 16). No linker namespace rule or SELinux rule got in the
+code (API 30, 31, 32, 34, 35 and 36, that is Android 11 to 16; the API 33
+image cannot run arm64 code). No linker namespace rule or SELinux rule got in the
 way. The recommended way is the simplest one (way A below).
 
 ## What was built
