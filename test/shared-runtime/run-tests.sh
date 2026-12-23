@@ -81,7 +81,7 @@ instrument() {
   local since
   adb logcat -c
   # Only this step's log lines, even where clearing the log does not take.
-  since=$(sh_ date +'%m-%d %H:%M:%S.000')
+  since=$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
   adb shell am instrument -w -e nodeVersion "${NODE_VERSION}" "$@" "${app}.test/${RUNNER}" \
     > "${RES}/${label}.txt" 2>&1
   adb shell "logcat -d -T '${since}'" > "${RES}/${label}.log" 2>&1

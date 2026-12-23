@@ -10,9 +10,6 @@ on:
       - test/shared-runtime/**
       - test/android-smoke/**
       - .github/workflows/shared-runtime.yml
-  # TEMPORARY while the pull request waits for main's library cache.
-  push:
-    branches: [worktree-shared-runtime]
   workflow_dispatch:
 
 concurrency:
