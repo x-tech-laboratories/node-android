@@ -76,9 +76,14 @@ jobs:
           cfg = ast.literal_eval(text[text.index('{'):])
           v = cfg['variables']
           for k in ('OS', 'target_arch', 'node_shared', 'node_use_sqlite',
-                    'icu_small', 'v8_enable_i18n_support', 'node_use_openssl'):
+                    'icu_small', 'v8_enable_i18n_support', 'node_use_openssl',
+                    'v8_enable_inspector', 'node_use_amaro'):
               print(f'{k} = {v.get(k)}')
+          on, off = (True, 'true', 1), (False, 'false', 0)
           assert v['OS'] == 'android' and v['target_arch'] == 'arm64'
-          assert v['node_shared'] in (True, 'true'), 'not a shared library build'
-          assert v.get('node_use_sqlite') in (True, 'true'), 'node:sqlite is off'
+          assert v['node_shared'] in on, 'not a shared library build'
+          assert v.get('node_use_sqlite') in on, 'node:sqlite is off'
+          assert v.get('icu_small') in on, 'not an English-only ICU build'
+          assert v.get('v8_enable_inspector') in off, 'the inspector is on'
+          assert v.get('node_use_amaro') in off, 'amaro is bundled'
           PY

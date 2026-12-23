@@ -2,12 +2,35 @@
 // Smoke test run inside the Android app by libnode.so.
 // argv: smoke.js <files_dir> <addon_path> <expected_node_version>
 const assert = require('node:assert');
+const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const tls = require('node:tls');
 
 const [filesDir, addonPath, expectedVersion] = process.argv.slice(2);
 const results = {};
+
+// Resolves with whether a message arrived on the socket within ms.
+function received(socket, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    socket.once('message', () => { clearTimeout(timer); resolve(true); });
+  });
+}
+
+function bound(socket, port, address) {
+  return new Promise((resolve, reject) => {
+    socket.once('error', reject);
+    socket.bind(port, address, () => { socket.off('error', reject); resolve(); });
+  });
+}
+
+function sent(socket, data, port, address) {
+  return new Promise((resolve, reject) => {
+    socket.send(data, port, address, (err) => (err ? reject(err) : resolve()));
+  });
+}
 
 async function check(name, fn) {
   try {
@@ -68,6 +91,110 @@ async function main() {
       });
     });
   }));
+
+  // UDP, broadcast and multicast are what X-App's sync uses to find peers on
+  // the local network. Broadcast and multicast are checked to bind, join and
+  // send without an error; whether the emulator loops the datagram back is
+  // only recorded.
+  await check('udp', async () => {
+    const server = dgram.createSocket('udp4');
+    const client = dgram.createSocket('udp4');
+    try {
+      await bound(server, 0, '127.0.0.1');
+      const { port } = server.address();
+      const echo = new Promise((resolve) => server.once('message', (msg) => resolve(msg.toString())));
+      await sent(client, 'ping', port, '127.0.0.1');
+      assert.strictEqual(await echo, 'ping');
+      return { port };
+    } finally {
+      server.close();
+      client.close();
+    }
+  });
+
+  await check('udp-broadcast', async () => {
+    const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    try {
+      await bound(socket, 0);
+      socket.setBroadcast(true);
+      const { port } = socket.address();
+      const back = received(socket, 1000);
+      await sent(socket, 'hello', port, '255.255.255.255');
+      return { port, loopedBack: await back };
+    } finally {
+      socket.close();
+    }
+  });
+
+  await check('udp-multicast', async () => {
+    const group = '224.0.0.251';
+    const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    try {
+      await bound(socket, 0);
+      socket.addMembership(group);
+      socket.setMulticastTTL(1);
+      const { port } = socket.address();
+      const back = received(socket, 1000);
+      await sent(socket, 'hello', port, group);
+      const loopedBack = await back;
+      socket.dropMembership(group);
+      return { group, port, loopedBack };
+    } finally {
+      socket.close();
+    }
+  });
+
+  // A self-signed certificate made by the CI job for this test (assets/tls).
+  await check('tls', () => new Promise((resolve, reject) => {
+    const key = fs.readFileSync(path.join(filesDir, 'tls', 'key.pem'));
+    const cert = fs.readFileSync(path.join(filesDir, 'tls', 'cert.pem'));
+    const server = tls.createServer({ key, cert }, (socket) => socket.pipe(socket));
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      const client = tls.connect({ host: '127.0.0.1', port, ca: cert, servername: 'localhost' }, () => {
+        if (!client.authorized) {
+          reject(new Error(`not authorized: ${client.authorizationError}`));
+          return;
+        }
+        client.write('ping');
+      });
+      client.on('error', reject);
+      client.on('data', (data) => {
+        const info = { port, protocol: client.getProtocol(), cipher: client.getCipher().name };
+        client.end();
+        server.close();
+        if (data.toString() === 'ping') resolve(info);
+        else reject(new Error(`echo returned ${data}`));
+      });
+    });
+  }));
+
+  // English-only ICU: English formats fully, any other locale falls back to
+  // English without throwing.
+  await check('intl', () => {
+    // Each step is logged first, so a crash inside ICU shows where it was.
+    const step = (text) => console.log(`  intl: ${text}`);
+    const jan = new Date(2026, 0, 1);
+    step('en-US DateTimeFormat');
+    const en = new Intl.DateTimeFormat('en-US', { month: 'long' }).format(jan);
+    assert.strictEqual(en, 'January');
+    step('en-US NumberFormat');
+    assert.strictEqual(new Intl.NumberFormat('en-US').format(1234.5), '1,234.5');
+    step('de-DE DateTimeFormat');
+    const de = new Intl.DateTimeFormat('de-DE', { month: 'long' });
+    step('de-DE format');
+    const deText = de.format(jan);
+    step('de-DE resolvedOptions');
+    assert.strictEqual(typeof deText, 'string');
+    return {
+      icu: process.versions.icu,
+      en,
+      de: deText,
+      deResolved: de.resolvedOptions().locale,
+      deSupported: Intl.DateTimeFormat.supportedLocalesOf(['de-DE']),
+    };
+  });
 
   await check('napi', () => {
     const mod = { exports: {} };

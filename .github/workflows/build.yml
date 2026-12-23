@@ -127,6 +127,7 @@ jobs:
             echo "android ndk:    $ANDROID_NDK_VERSION"
             echo "min sdk:        $ANDROID_MIN_SDK"
             echo "libnode.so:     $(stat -c %s artifact/lib/arm64-v8a/libnode.so) bytes as built, $(stat -c %s "$RUNNER_TEMP/libnode-stripped.so") bytes stripped"
+            echo "compressed:     $(gzip -9c "$RUNNER_TEMP/libnode-stripped.so" | wc -c) bytes (stripped, gzip -9)"
           } > artifact/BUILD-INFO.txt
           cat artifact/BUILD-INFO.txt
 
@@ -183,6 +184,11 @@ jobs:
       - name: Build the smoke app's native libraries
         run: test/android-smoke/build-native.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/artifact"
 
+      # A fresh self-signed certificate for the TLS check, and the full ICU
+      # data file (checked by hash) for the ICU data check.
+      - name: Make the smoke app's test assets
+        run: test/android-smoke/make-test-assets.sh "${{ needs.build.outputs.node-version }}"
+
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
@@ -203,16 +209,19 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       # GitHub's runners are x86_64 and cannot run an arm64 emulator at a
-      # usable speed. The API 30 Google APIs x86_64 image ships Google's ARM
+      # usable speed. The API 34 Google APIs x86_64 image ships Google's ARM
       # translation layer, so the arm64-only app installs and runs translated.
       # This proves the library loads and works in an app; it does not prove
-      # 16 KB pages or native arm64 speed, which need a real phone.
+      # 16 KB pages or native arm64 speed, which need a real phone. Not API 30:
+      # its older translator stops with SIGILL on some AdvSIMD instructions
+      # (seen in Intl.NumberFormat), which real arm64 phones run.
       - name: Run the smoke test
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 30
+          api-level: 34
           target: google_apis
           arch: x86_64
+          ram-size: 4096M
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: test/android-smoke/run-on-device.sh "${{ needs.build.outputs.node-version }}"

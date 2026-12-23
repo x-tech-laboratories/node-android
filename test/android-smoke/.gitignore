@@ -3,3 +3,6 @@ build/
 app/build/
 app/src/main/jniLibs/
 local.properties
+# Made by make-test-assets.sh in CI
+app/src/main/assets/tls/
+app/src/main/assets/icu/

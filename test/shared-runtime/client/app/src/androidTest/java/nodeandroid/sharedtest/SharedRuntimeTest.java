@@ -79,6 +79,11 @@ public class SharedRuntimeTest {
     NodeRuntime.Status s = loadRuntime(way);
     File files = ctx.getFilesDir();
     File script = copyAsset("smoke.js", files);
+    // The TLS check's certificate (made by make-test-assets.sh --tls-only).
+    File tls = new File(files, "tls");
+    tls.mkdirs();
+    copyAsset("tls/key.pem", tls, "key.pem");
+    copyAsset("tls/cert.pem", tls, "cert.pem");
     File log = new File(files, "smoke.log");
     String addon = ctx.getApplicationInfo().nativeLibraryDir + "/libsmokeaddon.so";
     long start = System.nanoTime();
@@ -162,7 +167,11 @@ public class SharedRuntimeTest {
   }
 
   private File copyAsset(String name, File dir) throws java.io.IOException {
-    File f = new File(dir, name);
+    return copyAsset(name, dir, name);
+  }
+
+  private File copyAsset(String name, File dir, String target) throws java.io.IOException {
+    File f = new File(dir, target);
     try (InputStream in = ctx.getAssets().open(name);
          OutputStream out = new FileOutputStream(f)) {
       copy(in, out);
