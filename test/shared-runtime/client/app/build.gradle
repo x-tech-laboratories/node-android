@@ -1,0 +1,84 @@
+plugins {
+  id 'com.android.application'
+}
+
+// SHA-256 of the runtime package's signing certificate. The app refuses a
+// runtime package signed by anyone else. run in CI with
+// -PruntimeCertSha256=<hex>, taken from the freshly built runtime APK.
+def runtimeCertSha256 = (project.findProperty('runtimeCertSha256') ?: '00' * 32).toString()
+// The oldest runtime versionCode this app accepts.
+def minRuntimeVersionCode = (project.findProperty('minRuntimeVersionCode') ?: '10').toString()
+def staticLibraryVersion = (project.findProperty('staticLibraryVersion') ?: '10').toString()
+
+android {
+  namespace 'nodeandroid.sharedtest'
+  compileSdk 35
+
+  defaultConfig {
+    applicationId 'nodeandroid.sharedtest'
+    minSdk 24
+    targetSdk 35
+    versionCode 1
+    versionName '1'
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    ndk {
+      abiFilters 'arm64-v8a'
+    }
+    buildConfigField 'String', 'RUNTIME_CERT_SHA256', "\"${runtimeCertSha256}\""
+    buildConfigField 'long', 'MIN_RUNTIME_VERSION_CODE', "${minRuntimeVersionCode}L"
+    manifestPlaceholders = [
+      runtimeCertSha256: runtimeCertSha256,
+      staticLibraryVersion: staticLibraryVersion,
+    ]
+  }
+
+  buildFeatures {
+    buildConfig true
+  }
+
+  // one and two: the same app under two package ids, to run two apps on the
+  // same runtime at once. staticlib: declares <uses-static-library>.
+  flavorDimensions 'app'
+  productFlavors {
+    one {
+      dimension 'app'
+    }
+    two {
+      dimension 'app'
+      applicationIdSuffix '.two'
+    }
+    staticlib {
+      dimension 'app'
+      applicationIdSuffix '.staticlib'
+    }
+  }
+
+  sourceSets {
+    main {
+      // smoke.js is the smoke app's own script, unchanged.
+      assets.srcDirs += ['../../../android-smoke/app/src/main/assets']
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  packagingOptions {
+    jniLibs {
+      // Only this app's JNI glue and the N-API addon are packaged; libnode.so
+      // and libc++_shared.so come from the runtime package. Unpacked on
+      // install so the addon has a real path for process.dlopen().
+      useLegacyPackaging true
+      keepDebugSymbols += '**/*.so'
+    }
+  }
+}
+
+dependencies {
+  androidTestImplementation 'androidx.test:runner:1.6.2'
+  androidTestImplementation 'androidx.test:core:1.6.1'
+  androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+  androidTestImplementation 'junit:junit:4.13.2'
+}

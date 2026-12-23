@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Android's own mechanism: the package manager refuses to install this
+         app unless the library, with this exact version and signer, is
+         installed, and adds the library's APK to this app's class loader. -->
+    <uses-static-library
+        android:name="com.xtechlaboratories.noderuntime"
+        android:version="${staticLibraryVersion}"
+        android:certDigest="${runtimeCertSha256}" />
+  </application>
+</manifest>
