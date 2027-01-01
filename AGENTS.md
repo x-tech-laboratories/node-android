@@ -20,7 +20,7 @@ is and [docs/PATCHES.md](docs/PATCHES.md) for the patches.
 - `process.version` stays exactly the upstream version. Raise
   `NODE_ANDROID_REVISION` in `mobile-src/src/node_mobile_version.h` when the
   library changes without a new upstream tag; reset it to 1 on a new tag.
-- An upstream upgrade is its own pull request: change `upstream-base.txt`,
+- An upstream upgrade is its own commit: change `upstream-base.txt`,
   rerun `prepare.sh`, resolve conflicts in `out/`, regenerate. A clean apply
   is not proof; the build and the smoke test are.
 
@@ -44,10 +44,10 @@ is and [docs/PATCHES.md](docs/PATCHES.md) for the patches.
 - The package id, the asset name `x-tech-node-runtime.apk` and the signing
   key never change; apps depend on all three.
 
-## Commits and pull requests
+## Commits
 
 - Conventional Commits (`feat:`, `fix:`, `ci:`, `docs:`, `build:`). Releases
   are made from the commit history; there is no changelog file.
 - Plain English. No local paths, user names, machine names or private network
-  names in files, commits or pull requests.
-- Work on a branch and open a pull request against `main`.
+  names in files or commits.
+- Push to `main` directly. CI runs once on the push, and a failed run is fixed in the next commit.
